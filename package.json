@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@fontsource-variable/space-grotesk": "5.3.0",
+    "@netlify/access": "0.1.1",
+    "aws4fetch": "1.0.20",
     "three": "0.186.0"
   },
   "devDependencies": {

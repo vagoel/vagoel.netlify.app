@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BASE,gateway,objectKey,allowedHost,makeR2URL } from './dld-gateway.mjs';
+import { redirectToSignIn } from '@netlify/access';
+const owner='owner@example.com',version='a'.repeat(32),origin='https://www.vagoel.com';
+let calls=[];
+const opts={user:{email:owner},ownerEmail:owner,signIn:()=>redirectToSignIn({redirectPath:BASE}),readObject:async(key,method,range)=>{
+ calls.push({key,method,range});return new Response(method==='HEAD'?null:'0123456789',{status:range?206:200,headers:{'content-length':'10','content-range':'bytes 0-9/10','etag':'"test"','set-cookie':'danger=1','authorization':'do-not-return'}});
+}};
+const req=(p,options={})=>new Request(origin+p,options);
+test('top-level owner page, no redirect after authentication; missing config and other user fail closed',async()=>{
+ calls=[];
+ const unauth={...opts,user:undefined};
+ const login=await gateway(req(BASE),unauth);assert.equal(login.status,401);assert.equal(login.headers.get('x-nf-sign-in'),BASE);
+ assert.equal((await gateway(req(BASE+'/data/manifest.json'),unauth)).status,401);
+ assert.equal((await gateway(req(BASE),{...opts,user:{email:'other@example.com'}})).status,403);
+ assert.equal((await gateway(req(BASE),{...opts,ownerEmail:undefined})).status,503);
+ assert.equal(calls.length,0);
+ let r=await gateway(req(BASE),opts);assert.equal(r.status,200);assert.equal(r.headers.get('location'),null);assert.equal(calls[0].key,'web/netlify/index.html');
+ assert.equal((await gateway(req(BASE+'/'),opts)).status,200);
+ assert.equal((await gateway(req(BASE),{...opts,user:{email:owner.toUpperCase()}})).status,200);
+});
+test('exact path allowlist; no arbitrary R2 keys or public website interception',async()=>{
+ calls=[];
+ for(const p of ['/',BASE+'-other',BASE+'/source/a.csv.gz',BASE+'/data/raw.parquet',BASE+'/assets/bad.exe',BASE+'/assets/foo..js',BASE+'/data/%2fmanifest.json',BASE+'/secret',BASE+'/..%2fsource/test'])assert.equal((await gateway(req(p),opts)).status,404,p);
+ assert.equal(calls.length,0);
+ assert.equal(objectKey(BASE+'/data/'+version+'/raw.parquet'),'data/'+version+'/raw.parquet');
+ assert.equal(objectKey(BASE+'/assets/index-A.js'),'web/assets/index-A.js');
+ assert.equal(objectKey(BASE+'/duckdb/duckdb-wasm/v1.4.3/wasm_eh/parquet.duckdb_extension.wasm'),'web/duckdb/v1.4.3/wasm_eh/parquet.duckdb_extension.wasm');
+ assert.equal(allowedHost('www.vagoel.com'),true);assert.equal(allowedHost('deploy-preview-5--vagoel.netlify.app'),true);assert.equal(allowedHost('www.vagoel.com.attacker.com'),false);
+ assert.equal((await gateway(new Request('https://example.com'+BASE),opts)).status,404);
+});
+test('range and HEAD forwarded; privacy headers and MIME forced; write requests denied',async()=>{
+ const p=BASE+'/data/'+version+'/transactions.parquet';calls=[];
+ let r=await gateway(req(p,{headers:{Range:'bytes=0-9'}}),opts);assert.equal(r.status,206);assert.equal(r.headers.get('content-range'),'bytes 0-9/10');assert.equal(await r.text(),'0123456789');
+ assert.deepEqual(calls[0],{key:'data/'+version+'/transactions.parquet',method:'GET',range:'bytes=0-9'});
+ assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('netlify-cdn-cache-control'),'no-store');assert.equal(r.headers.get('set-cookie'),null);assert.equal(r.headers.get('authorization'),null);
+ r=await gateway(req(p,{method:'HEAD'}),opts);assert.equal(r.status,200);assert.equal(await r.text(),'');assert.equal(r.headers.get('content-length'),'10');
+ assert.equal((await gateway(req(p,{method:'PUT'}),opts)).status,405);
+ assert.equal((await gateway(req(p,{headers:{Range:'bytes=0-1,2-3'}}),opts)).status,416);
+ assert.equal((await gateway(req(BASE+'/assets/test.wasm'),opts)).headers.get('content-type'),'application/wasm');
+});
+test('upstream authorization failures, redirects and exceptions are not exposed',async()=>{
+ for(const status of [302,403,500]){
+  const r=await gateway(req(BASE),{...opts,readObject:async()=>new Response('sensitive response',{status,headers:{location:'https://example.com/secret'}})});assert.equal(r.status,502);assert.equal(r.headers.get('location'),null);assert.equal(await r.text(),'Data temporarily unavailable');
+ }
+ assert.equal((await gateway(req(BASE),{...opts,readObject:async()=>{throw Error('secret')}})).status,502);
+ assert.equal(makeR2URL('a'.repeat(32),'dld-investment-private','web/netlify/index.html').href,'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/dld-investment-private/web/netlify/index.html');
+ assert.throws(()=>makeR2URL('evil.com','dld-investment-private','x'));
+ assert.throws(()=>makeR2URL('a'.repeat(32),'other-bucket','x'));
+});
