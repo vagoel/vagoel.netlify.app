@@ -1,5 +1,5 @@
 [build]
-  command = "npm ci && npm run build && node scripts/configure-dld-redirect.mjs"
+  command = "npm ci && node --test netlify/lib/dld-gateway.test.mjs && npm run build"
   publish = "dist"
 
 [build.environment]
