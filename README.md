@@ -1,4 +1,6 @@
-# vagoel.com [![Netlify Status](https://api.netlify.com/api/v1/badges/740e2260-6163-4397-a237-4ed4097371a0/deploy-status)](https://app.netlify.com/sites/vagoel/deploys)
+# vagoel.com
+
+[![Portfolio Netlify production deploy](https://api.netlify.com/api/v1/badges/740e2260-6163-4397-a237-4ed4097371a0/deploy-status)](https://app.netlify.com/sites/vagoel/deploys)
 
 Interactive 3D resume — a scroll-driven 3D world built from a career timeline. Scroll (or swipe, or press the arrow keys) and an avatar runs through each level: roles, skill constellation, side quest, trophies and certifications.
 
