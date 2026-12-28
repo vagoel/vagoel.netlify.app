@@ -1,6 +1,9 @@
 import '@fontsource-variable/space-grotesk';
 import './style.css';
 import { detectCapabilities } from './utils/device';
+import { installPublicAnalytics } from './portfolio-analytics';
+
+installPublicAnalytics();
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;

@@ -59,6 +59,7 @@ export const renderClassic = () => `
       <h2 id="c-contact">Let’s build something</h2>
       <p>Open to conversations about UI architecture, trading platforms and AI engineering.</p>
       <p class="c-actions">${Object.entries(profile.links).map(([k, v]) => `<a class="btn btn--primary" href="${esc(v)}" rel="noopener" target="_blank">${esc(k === 'linkedin' ? 'Connect on LinkedIn' : k)}</a>`).join('')}</p>
+      <p class="c-fine">Public portfolio traffic uses privacy-first, cookie-free Cloudflare Web Analytics. <a href="/privacy.html">Privacy details</a>.</p>
       <p class="c-fine">${esc(profile.company)} · ${esc(profile.location)} · ${profile.languages.map(esc).join(' · ')}</p>
     </section>
   </main>
