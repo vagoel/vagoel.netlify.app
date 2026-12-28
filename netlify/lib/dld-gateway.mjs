@@ -1,5 +1,7 @@
 // Only authenticated requests for the DLD mount can read a fixed set of R2 objects.
 export const BASE = '/dubai/realEstate/txns';
+const RENTAL_FILE = /^(?:rental-(?:quality|index|hot)\.json|(?:rentals|rental-raw)(?:-empty|-y(?:20[0-9]{2}|future)(?:-p(?:0[0-9]|[12][0-9]|3[01]))?)\.parquet)$/;
+const RENTAL_KEY = /^data\/rentals\/([a-f0-9]{32})\/([^/]+)$/;
 const DATA_FILES = new Set(['transactions.parquet','raw.parquet','quality.json','catalog.json','overview.json','screening.json']);
 const MIME = {html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',wasm:'application/wasm',json:'application/json; charset=utf-8',parquet:'application/octet-stream',svg:'image/svg+xml',png:'image/png',woff2:'font/woff2',ico:'image/x-icon'};
 const PRIVATE_HEADERS = {
@@ -13,6 +15,9 @@ export function objectKey(path) {
  if(!path.startsWith(BASE+'/'))return null;
  const sub=path.slice(BASE.length);
  if(sub==='/data/manifest.json')return 'data/manifest.json';
+ if(sub==='/data/rental-manifest.json')return 'data/rental-manifest.json';
+ const rental=sub.match(/^\/data\/rentals\/([a-f0-9]{32})\/([^/]+)$/);
+ if(rental&&RENTAL_FILE.test(rental[2]))return 'data/rentals/'+rental[1]+'/'+rental[2];
  const data=sub.match(/^\/data\/([a-f0-9]{32})\/([a-z_.]+)$/);
  if(data&&DATA_FILES.has(data[2]))return 'data/'+data[1]+'/'+data[2];
  const asset=sub.match(/^\/assets\/([a-zA-Z0-9][a-zA-Z0-9._-]*\.(?:js|css|wasm|svg|png|woff2|ico))$/);
@@ -42,6 +47,23 @@ export async function gateway(request,{user,ownerEmail,readObject,signIn,hostAll
  const range=request.headers.get('range');
  if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return plain('Range not satisfiable',416);
  try {
+  // Only the authenticated owner may cause a version descriptor read. The
+  // internal release descriptor itself is never exposed by objectKey.
+  const rental=key.match(RENTAL_KEY);
+  if(rental){
+   const descriptor=await readObject('data/rentals/'+rental[1]+'/release.json','GET',null);
+   if(descriptor.status===404)return plain('Not found',404);
+   if(descriptor.status!==200)return plain('Data temporarily unavailable',502);
+   const length=Number(descriptor.headers.get('content-length'));
+   if(!Number.isInteger(length)||length<=0||length>1_000_000)return plain('Data temporarily unavailable',502);
+   const text=await descriptor.text();
+   if(new TextEncoder().encode(text).length!==length)return plain('Data temporarily unavailable',502);
+   const release=JSON.parse(text);
+   if(release.schema!==1||release.version!==rental[1]||!release.files||Array.isArray(release.files)||typeof release.files!=='object')return plain('Data temporarily unavailable',502);
+   if(!Object.hasOwn(release.files,rental[2]))return plain('Not found',404);
+   const file=release.files[rental[2]];
+   if(!file||!Number.isSafeInteger(file.bytes)||file.bytes<=0||!/^([a-f0-9]{64})$/.test(file.sha256))return plain('Data temporarily unavailable',502);
+  }
   const upstream=await readObject(key,request.method,range);
   // Never pass upstream redirect, authentication/error text, cookies or credential headers.
   if(upstream.status===404)return plain('Not found',404);
