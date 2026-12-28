@@ -49,3 +49,28 @@ test('upstream authorization failures, redirects and exceptions are not exposed'
  assert.throws(()=>makeR2URL('evil.com','dld-investment-private','x'));
  assert.throws(()=>makeR2URL('a'.repeat(32),'other-bucket','x'));
 });
+test('rentals: owner-only exact immutable descriptor membership and protected range',async()=>{
+ const v='b'.repeat(32),key='data/rentals/'+v+'/',file='rentals-y2026-p08.parquet',path=BASE+'/'+key+file;
+ const release={schema:1,version:v,files:{[file]:{bytes:10,sha256:'c'.repeat(64)},'rental-hot.json':{bytes:10,sha256:'d'.repeat(64)}}};
+ const seen=[];
+ const read=async(k,method,range)=>{
+  seen.push([k,method,range]);
+  if(k===key+'release.json'){const s=JSON.stringify(release);return new Response(s,{headers:{'content-length':String(new TextEncoder().encode(s).length)}})}
+  if(k===key+file)return new Response(method==='HEAD'?null:'0123456789',{status:range?206:200,headers:{'content-length':'10','content-range':'bytes 0-9/10'}});
+  if(k==='data/rental-manifest.json')return new Response(JSON.stringify({version:v,schema:2,sample:false}));
+  return new Response(null,{status:404});
+ };
+ const options={...opts,readObject:read};
+ for(const p of [path,BASE+'/data/rental-manifest.json']){assert.equal((await gateway(req(p),{...options,user:undefined})).status,401);assert.equal((await gateway(req(p),{...options,user:{email:'other@example.com'}})).status,403)}
+ assert.equal(seen.length,0);
+ for(const bad of ['release.json','rentals.parquet','rental-raw.parquet','source.csv','rentals-y2026-p32.parquet','../rental-raw.parquet','%2fsecret','rentals-y2026-p08.parquet%2f'])assert.equal((await gateway(req(BASE+'/'+key+bad),options)).status,404,bad);
+ assert.equal(seen.length,0);
+ assert.equal((await gateway(req(path,{method:'PUT'}),options)).status,405);assert.equal((await gateway(req(path,{headers:{Range:'bytes=0-1,2-3'}}),options)).status,416);
+ assert.equal(seen.length,0);
+ let r=await gateway(req(path,{headers:{Range:'bytes=0-9'}}),options);assert.equal(r.status,206);assert.equal(await r.text(),'0123456789');assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(seen,[[key+'release.json','GET',null],[key+file,'GET','bytes=0-9']]);
+ seen.length=0;r=await gateway(req(path,{method:'HEAD'}),options);assert.equal(r.status,200);assert.equal(await r.text(),'');assert.deepEqual(seen,[[key+'release.json','GET',null],[key+file,'HEAD',null]]);
+ seen.length=0;assert.equal((await gateway(req(BASE+'/'+key+'rentals-y2026-p09.parquet'),options)).status,404);assert.deepEqual(seen,[[key+'release.json','GET',null]]);
+ assert.equal((await gateway(req(BASE+'/data/rentals/'+'f'.repeat(32)+'/'+file),options)).status,404);
+ assert.equal((await gateway(req(BASE+'/data/rental-manifest.json'),options)).status,200);
+ assert.equal((await gateway(req(path),{...options,readObject:async()=>new Response('bad',{headers:{'content-length':'3'}})})).status,502);
+});
