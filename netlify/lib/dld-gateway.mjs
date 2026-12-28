@@ -53,11 +53,18 @@ export async function gateway(request,{user,ownerEmail,readObject,signIn,hostAll
   if(rental){
    const descriptor=await readObject('data/rentals/'+rental[1]+'/release.json','GET',null);
    if(descriptor.status===404)return plain('Not found',404);
-   if(descriptor.status!==200)return plain('Data temporarily unavailable',502);
-   const length=Number(descriptor.headers.get('content-length'));
-   if(!Number.isInteger(length)||length<=0||length>1_000_000)return plain('Data temporarily unavailable',502);
-   const text=await descriptor.text();
-   if(new TextEncoder().encode(text).length!==length)return plain('Data temporarily unavailable',502);
+   if(descriptor.status!==200){console.warn('DLD rental descriptor upstream status',descriptor.status);return plain('Data temporarily unavailable',502);}
+   // Permit absent transport Content-Length (edge Fetch can stream decoded
+   // bodies), but bound memory irrespective of server headers.
+   const declared=descriptor.headers.get('content-length');
+   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>1_000_000))return plain('Data temporarily unavailable',502);
+   const reader=descriptor.body?.getReader();
+   if(!reader)return plain('Data temporarily unavailable',502);
+   let length=0;const decoder=new TextDecoder('utf-8',{fatal:true});let text='';
+   try{
+    for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>1_000_000){await reader.cancel();return plain('Data temporarily unavailable',502)}text+=decoder.decode(value,{stream:true})}
+    text+=decoder.decode();
+   }finally{reader.releaseLock()}
    const release=JSON.parse(text);
    if(release.schema!==1||release.version!==rental[1]||!release.files||Array.isArray(release.files)||typeof release.files!=='object')return plain('Data temporarily unavailable',502);
    if(!Object.hasOwn(release.files,rental[2]))return plain('Not found',404);
@@ -72,5 +79,5 @@ export async function gateway(request,{user,ownerEmail,readObject,signIn,hostAll
   const h=new Headers({...PRIVATE_HEADERS,'Content-Type':MIME[key.split('.').pop()]||'application/octet-stream','Accept-Ranges':'bytes'});
   for(const k of ['content-length','content-range','etag','last-modified']){const v=upstream.headers.get(k);if(v!==null)h.set(k,v);}
   return new Response(request.method==='HEAD'?null:upstream.body,{status:upstream.status,headers:h});
- }catch{return plain('Data temporarily unavailable',502);}
+ }catch{if(RENTAL_KEY.test(key))console.warn('DLD rental gateway rejected unreadable response');return plain('Data temporarily unavailable',502);}
 }
