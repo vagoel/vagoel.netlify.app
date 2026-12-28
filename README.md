@@ -39,3 +39,7 @@ To add a link (GitHub, site), put it in `profile.links`. Contact details (email,
 ## Controls
 
 Scroll or swipe to run. `←` `→` / `Space` jump between levels, `Home`/`End` go to the ends, the timeline at the bottom is clickable, and **Autopilot** tours every level hands-free. Hover (or tap) trophies, coins, skill nodes and level scenery for details.
+
+## Owner-only portfolio analytics
+
+The private dashboard is served at `https://www.vagoel.com/analytics`, without redirecting after the existing owner sign-in. Public résumé-only Cloudflare measurements, setup and verification are documented in [docs/portfolio-analytics.md](docs/portfolio-analytics.md). No DNS move, database or additional hosting service is required.

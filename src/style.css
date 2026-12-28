@@ -1281,3 +1281,6 @@ html.is-3d body {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Privacy notice is a conventional readable link, not another tool. */
+.c-fine a { text-decoration: underline; text-underline-offset: 3px; }

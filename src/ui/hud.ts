@@ -45,6 +45,7 @@ export class Hud {
           <button class="pill" data-act="tour" aria-pressed="false"><i class="ico ico--play"></i><span>Autopilot</span></button>
           <button class="pill" data-act="sound" aria-pressed="false"><i class="ico ico--sound"></i><span>Sound off</span></button>
           <button class="pill" data-act="classic"><i class="ico ico--doc"></i><span>Classic</span></button>
+          <a class="pill" href="/privacy.html" aria-label="Portfolio privacy notice" title="Privacy">Privacy</a>
         </div>
       </header>
       <nav class="rail" aria-label="Chapters">
