@@ -74,3 +74,14 @@ test('rentals: owner-only exact immutable descriptor membership and protected ra
  assert.equal((await gateway(req(BASE+'/data/rental-manifest.json'),options)).status,200);
  assert.equal((await gateway(req(path),{...options,readObject:async()=>new Response('bad',{headers:{'content-length':'3'}})})).status,502);
 });
+
+test('rental descriptor with streamed/no Content-Length, oversized body and invalid membership fail closed',async()=>{
+ const v='e'.repeat(32),file='rental-quality.json',key='data/rentals/'+v+'/',path=BASE+'/'+key+file;
+ const doc={schema:1,version:v,files:{[file]:{bytes:2,sha256:'f'.repeat(64)}}};
+ const content=new TextEncoder().encode(JSON.stringify(doc));
+ const stream=()=>new ReadableStream({start(controller){controller.enqueue(content.slice(0,10));controller.enqueue(content.slice(10));controller.close()}});
+ const valid=await gateway(req(path),{...opts,readObject:async(k)=>k.endsWith('release.json')?new Response(stream()):new Response('{}')});
+ assert.equal(valid.status,200);assert.equal(await valid.text(),'{}');
+ const huge=await gateway(req(path),{...opts,readObject:async()=>new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array(1_000_001));c.close()}}))});assert.equal(huge.status,502);
+ const wrong=await gateway(req(path),{...opts,readObject:async()=>new Response(JSON.stringify({...doc,files:{}}))});assert.equal(wrong.status,404);
+});
