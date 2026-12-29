@@ -1,0 +1,153 @@
+import {SearchIndex} from './search-index.mjs';
+import MarkdownIt from 'markdown-it';
+import {noteMarkdown,filename,exportBackup,allowedUrl,validateBackup} from './model.mjs';
+
+const BASE='/tools/notes',API=BASE+'/api',byId=id=>document.getElementById(id);
+const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node};
+const md=new MarkdownIt({html:false,linkify:false,typographer:false,breaks:false});
+md.disable('image');md.validateLink=allowedUrl;
+const defaultLink=md.renderer.rules.link_open;
+md.renderer.rules.link_open=(tokens,index,options,env,self)=>{tokens[index].attrSet('rel','noopener noreferrer');tokens[index].attrSet('target','_blank');return defaultLink?defaultLink(tokens,index,options,env,self):self.renderToken(tokens,index,options)};
+const notes=new Map(),selectedIds=new Set(),tagFilters=new Set(),filterButtons=[...document.querySelectorAll('[data-filter]')];
+let worker=null,fallback=null,revision=0,sequence=0,searchKey='',searchResults=[],searchPending=false;
+function fallbackIndex(){if(fallback)return;worker?.terminate();worker=null;fallback=new SearchIndex();fallback.upsert([...notes.values()]);searchKey='';renderList()}
+try{worker=new Worker(BASE+'/search.js');worker.onerror=fallbackIndex;worker.onmessage=event=>{const data=event.data;if(data.error){fallbackIndex();return}if(data.id!==sequence)return;searchResults=data.results;searchPending=false;renderList()}}catch{fallback=new SearchIndex()}
+
+let selected=null,filter='all',editing=null,dirty=false,saving=false,loading=true,loaded=false,failed=false,selecting=false,limit=80,results=[],searchTimer,loadGeneration=0,pendingImport=null;
+const q=byId('search'),tagSearch=byId('tag-search'),list=byId('note-list'),workspace=byId('workspace');
+const sorted=x=>x.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.title.localeCompare(b.title));
+const date=iso=>new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit'}).format(new Date(iso));
+function status(text='',error=false){const node=byId('message');node.textContent=text;node.dataset.error=String(error)}
+function mobile(mode){workspace.dataset.mobile=mode;document.body.classList.toggle('note-open',mode==='detail')}
+function updateIndex(note){updateBatch([note])}
+function updateBatch(items){for(const note of items)notes.set(note.id,note);revision++;if(worker)worker.postMessage({type:'upsert',notes:items});else fallback.upsert(items)}
+async function api(path='',method='GET',data){
+ const res=await fetch(API+path,{method,credentials:'same-origin',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined,cache:'no-store'});
+ let value;try{value=await res.json()}catch{throw new Error(res.status===401||res.status===403?'Your session expired. Sign in again.':'Unable to reach your notes.')}
+ if(!res.ok){const error=new Error(value.error||'Unable to reach your notes.');error.status=res.status;throw error}return value;
+}
+function tagsOf(){const tags=new Map();for(const n of notes.values()){if(Boolean(n.deletedAt)!==(filter==='trash'))continue;for(const t of n.tags){const k=t.toLowerCase();if(!tags.has(k))tags.set(k,t)}}return [...tags].sort((a,b)=>a[1].localeCompare(b[1]))}
+function renderTags(){
+ const needle=tagSearch.value.trim().toLowerCase(),root=byId('tag-filters'),tags=tagsOf(),active=document.activeElement?.dataset.tag;
+ root.replaceChildren();for(const [key,tag] of tags){if(needle&&!key.includes(needle)&&!tagFilters.has(key))continue;const button=el('button','tag-filter',tag);button.type='button';button.dataset.tag=key;button.setAttribute('aria-pressed',String(tagFilters.has(key)));button.onclick=()=>{tagFilters.has(key)?tagFilters.delete(key):tagFilters.add(key);limit=80;renderTags();renderList()};root.append(button)}
+ if(active){const next=[...root.children].find(b=>b.dataset.tag===active);next?.focus({preventScroll:true})}
+ const datalist=byId('existing-tags');datalist.replaceChildren(...tags.map(([,tag])=>{const opt=el('option');opt.value=tag;return opt}));
+}
+function matchesFilter(n){return Boolean(n.deletedAt)===(filter==='trash')&&(filter!=='pinned'||n.pinned)&&[...tagFilters].every(t=>n.tags.some(tag=>tag.toLowerCase()===t))}
+function highlight(node,text,indices=[]){
+ const normalized=[];for(const pair of indices){const start=Math.max(0,pair[0]),end=Math.min(text.length-1,pair[1]);if(end>=start)normalized.push([start,end])}normalized.sort((a,b)=>a[0]-b[0]);const merged=[];for(const p of normalized){const prev=merged.at(-1);if(prev&&p[0]<=prev[1]+1)prev[1]=Math.max(prev[1],p[1]);else merged.push(p)}
+ let pos=0;for(const [start,end] of merged){node.append(document.createTextNode(text.slice(pos,start)),el('mark','',text.slice(start,end+1)));pos=end+1}node.append(document.createTextNode(text.slice(pos)));
+}
+function exactRanges(text,query){const index=text.toLowerCase().indexOf(query.toLowerCase());return query&&index>=0?[[index,index+query.length-1]]:[]}
+function matchRanges(result,key,text,query){return exactRanges(text,query).length?exactRanges(text,query):result.matches?.find(m=>m.key===key)?.indices??[]}
+function snippet(result,query){
+ const n=result.item;if(query){const hit=result.matches?.find(m=>m.key==='content');if(hit&&!n.description.toLowerCase().includes(query.toLowerCase())&&!n.title.toLowerCase().includes(query.toLowerCase())){const start=Math.max(0,(hit.indices?.[0]?.[0]??0)-32),end=Math.min(n.content.length,start+145),prefix=start?'…':'',suffix=end<n.content.length?'…':'';return {text:prefix+n.content.slice(start,end)+suffix,ranges:hit.indices.map(([a,b])=>[a-start+prefix.length,b-start+prefix.length])}}}
+ const txt=n.description||n.content.slice(0,180)||'No description';return {text:txt,ranges:matchRanges(result,n.description?'description':'content',txt,query)};
+}
+function getResults(){
+ const query=q.value.trim();
+ if(!query){searchPending=false;searchKey='';sequence++;return sorted([...notes.values()].filter(matchesFilter)).map(item=>({item}))}
+ const key=query+'\u0000'+revision;
+ if(key!==searchKey){
+  searchKey=key;if(worker){searchResults=[];searchPending=true;worker.postMessage({type:'search',id:++sequence,query})}
+  else{searchResults=fallback.search(query);searchPending=false}
+ }
+ const found=searchResults.map(r=>({...r,item:notes.get(r.id)})).filter(r=>r.item&&matchesFilter(r.item));
+ // Promote literal title/tag matches above approximate hits.
+ return found.sort((a,b)=>{const rank=r=>r.item.title.toLowerCase()===query.toLowerCase()?0:r.item.tags.some(t=>t.toLowerCase()===query.toLowerCase())?1:r.item.title.toLowerCase().includes(query.toLowerCase())?2:3;return rank(a)-rank(b)||(a.score??0)-(b.score??0)})
+}
+function renderList(){
+ const query=q.value.trim();results=getResults();
+ const previousFocus=document.activeElement?.dataset.noteId;
+ list.replaceChildren();
+ for(const result of results.slice(0,limit)){
+  const n=result.item,row=el('div','note-row');row.dataset.selected=String(selected===n.id);
+  if(selecting){const checkbox=el('input');checkbox.type='checkbox';checkbox.checked=selectedIds.has(n.id);checkbox.setAttribute('aria-label','Select '+n.title);checkbox.onchange=()=>{checkbox.checked?selectedIds.add(n.id):selectedIds.delete(n.id);selectionStatus()};row.append(checkbox)}
+  const button=el('button');button.type='button';button.dataset.noteId=n.id;button.setAttribute('aria-current',selected===n.id?'true':'false');
+  const title=el('strong');highlight(title,n.title,matchRanges(result,'title',n.title,query));if(n.pinned){const pin=el('span','muted',' ★');pin.setAttribute('aria-label','Pinned');title.append(pin)}
+  const sn=snippet(result,query),excerpt=el('span','excerpt');highlight(excerpt,sn.text,sn.ranges);
+  const meta=el('div','row-meta'),tags=el('span','tags');for(const t of n.tags.slice(0,3)){const tag=el('span','tag');highlight(tag,t,exactRanges(t,query));tags.append(tag)}const time=el('time','',date(n.updatedAt));time.dateTime=n.updatedAt;meta.append(tags,time);button.append(title,excerpt,meta);
+  button.onclick=()=>openNote(n.id);row.append(button);list.append(row);
+ }
+ if(previousFocus){const next=[...list.querySelectorAll('button[data-note-id]')].find(b=>b.dataset.noteId===previousFocus);next?.focus({preventScroll:true})}
+ if(!results.length){const message=el('p','muted',failed?'Could not load notes.':loading?'Loading notes…':searchPending?'Searching…':query||tagFilters.size?'No matching notes.':filter==='trash'?'Trash is empty.':filter==='pinned'?'No pinned notes.':'No notes yet. Create your first note.');message.style.removeProperty('margin');list.append(message)}
+ byId('count').textContent=(loading?'Loading · ':searchPending?'Searching · ':'')+results.length+' '+(results.length===1?'note':'notes');byId('clear').disabled=!q.value;byId('more').hidden=results.length<=limit;
+ list.setAttribute('aria-busy',String(loading||searchPending));byId('select').disabled=!loaded||!results.length||filter==='trash';selectionStatus();
+}
+function selectionStatus(){byId('selection-actions').hidden=!selecting;byId('select').textContent=selecting?'Done':'Select';byId('copy-selected').disabled=!selectedIds.size;byId('export-selected').disabled=!selectedIds.size;byId('export-selected').textContent='Markdown ('+selectedIds.size+')'}
+function allowLeave(){return !saving&&(!dirty||window.confirm('Discard unsaved changes?'))}
+function openNote(id,{force=false}={}){
+ if(!force&&!allowLeave())return;selected=id;editing=null;dirty=false;byId('editor').hidden=true;byId('note').hidden=!notes.has(id);
+ byId('empty-note').hidden=notes.has(id);status();renderDetail();renderList();if(id){mobile('detail');if(matchMedia('(max-width: 640px)').matches)byId('mobile-back').focus({preventScroll:true})}
+}
+function renderDetail(){
+ const n=notes.get(selected),live=n&&!n.deletedAt&&!editing;
+ for(const id of ['edit','copy','pin','trash'])byId(id).hidden=!live;
+ byId('restore').hidden=!n||!n.deletedAt||!!editing;
+ byId('note-more').hidden=!n||!!editing;byId('note-more').open=false;byId('editor-actions').hidden=!editing;
+ if(!n||editing)return;
+ byId('title').textContent=n.title;byId('updated').textContent=(n.deletedAt?'Moved to Trash ':'Updated ')+date(n.deletedAt||n.updatedAt);byId('description').textContent=n.description;
+ byId('note-tags').replaceChildren(...n.tags.map(t=>el('span','tag',t)));byId('body').innerHTML=md.render(n.content);
+ const linkList=byId('links');linkList.replaceChildren();for(const link of n.links){if(!allowedUrl(link.url))continue;const li=el('li'),a=el('a','',link.label+' ↗');a.href=link.url;a.target='_blank';a.rel='noopener noreferrer';li.append(a);linkList.append(li)}
+ byId('references').hidden=!linkList.children.length;byId('pin').textContent=n.pinned?'Unpin':'Pin';byId('pin').setAttribute('aria-pressed',String(n.pinned));byId('url').hidden=!!n.deletedAt;byId('markdown').hidden=!!n.deletedAt;
+}
+function enterEditor(n){
+ if(!allowLeave())return;editing=n||{id:null,version:null,title:'',description:'',content:'',tags:[],links:[],pinned:false};dirty=false;selected=n?.id??null;
+ byId('note').hidden=true;byId('empty-note').hidden=true;byId('editor').hidden=false;byId('editor-heading').textContent=n?'Edit note':'New note';byId('note-title').value=editing.title;byId('note-description').value=editing.description;byId('note-body').value=editing.content;byId('note-tags-input').value=editing.tags.join(', ');byId('note-pinned').checked=editing.pinned;
+ byId('link-fields').replaceChildren();for(const link of editing.links)addLink(link,false);setPreview(false);status();renderDetail();renderList();mobile('detail');byId('note-title').focus();
+}
+function addLink(link={label:'',url:''},focus=true){const root=byId('link-fields');if(root.children.length>=20){status('Maximum 20 links.',true);return}const row=el('div','link-row'),label=el('input'),url=el('input'),remove=el('button','','×');label.placeholder='Link label';label.setAttribute('aria-label','Link label');label.maxLength=180;label.value=link.label;url.type='url';url.placeholder='https://…';url.setAttribute('aria-label','Link URL');url.maxLength=2048;url.value=link.url;remove.type='button';remove.setAttribute('aria-label','Remove link');remove.onclick=()=>{row.remove();dirty=true};row.append(label,url,remove);root.append(row);if(focus){dirty=true;label.focus()}}
+function setPreview(value){byId('note-body').hidden=value;byId('editor-preview').hidden=!value;byId('mode-write').setAttribute('aria-pressed',String(!value));byId('mode-preview').setAttribute('aria-pressed',String(value));if(value)byId('editor-preview').innerHTML=md.render(byId('note-body').value)}
+function draft(){return {title:byId('note-title').value,description:byId('note-description').value,content:byId('note-body').value,tags:byId('note-tags-input').value.split(',').map(s=>s.trim()).filter(Boolean),links:[...byId('link-fields').children].map(row=>({label:row.children[0].value,url:row.children[1].value})).filter(l=>l.url||l.label),pinned:byId('note-pinned').checked}}
+function setSaving(value){saving=value;byId('save').disabled=value;byId('save').textContent=value?'Saving…':'Save note';byId('cancel').disabled=value;byId('new').disabled=value||!loaded}
+async function save(event){event.preventDefault();if(saving||!editing)return;const original=editing,data=draft();setSaving(true);status('Saving…');try{const saved=await api(original.id?'/'+original.id:'',original.id?'PATCH':'POST',original.id?{...data,version:original.version}:data);updateIndex(saved);dirty=false;editing=null;filter=saved.deletedAt?'trash':'all';tagFilters.clear();q.value='';updateFilters();openNote(saved.id,{force:true});status('Saved');renderTags()}catch(error){status(error.message,true)}finally{setSaving(false)}}
+async function change(action){const n=notes.get(selected);if(!n||saving)return;setSaving(true);for(const id of ['pin','trash','restore'])byId(id).disabled=true;status('Saving…');try{const saved=await api('/'+n.id+(action==='restore'?'/restore':''),action==='trash'?'DELETE':action==='restore'?'POST':'PATCH',action==='pin'?{...n,pinned:!n.pinned,version:n.version}:{version:n.version});updateIndex(saved);renderTags();renderList();renderDetail();status(action==='trash'?'Moved to Trash':action==='restore'?'Restored':'Saved');if(action==='trash'||action==='restore'){filter=action==='trash'?'trash':'all';tagFilters.clear();updateFilters();renderTags();renderList()}}catch(error){status(error.message,true)}finally{setSaving(false);for(const id of ['pin','trash','restore'])byId(id).disabled=false}}
+function updateFilters(){for(const b of filterButtons)b.setAttribute('aria-pressed',String(b.dataset.filter===filter))}
+async function load(){
+ const generation=++loadGeneration;loading=true;failed=false;status();let after='',first=true;try{
+  do{const page=await api(after?'?after='+encodeURIComponent(after):'');if(generation!==loadGeneration)return;updateBatch(page.notes);after=page.next||'';if(first){first=false;loaded=true;byId('new').disabled=false;const deep=location.hash.slice(1);if(deep&&notes.has(deep))openNote(deep,{force:true});else if(!matchMedia('(max-width:640px)').matches&&!selected&&!editing){const n=sorted([...notes.values()].filter(n=>!n.deletedAt))[0];if(n)openNote(n.id,{force:true})}}renderTags();renderList();if(after)await new Promise(r=>setTimeout(r,0))}while(after);
+  if(location.hash&&notes.has(location.hash.slice(1))&&!editing&&selected!==location.hash.slice(1))openNote(location.hash.slice(1),{force:true});
+ }catch(error){failed=true;status(error.message,true);const retry=el('button','','Retry loading');retry.onclick=()=>{retry.remove();load()};list.replaceChildren(retry)}finally{if(generation===loadGeneration){loading=false;byId('export').disabled=!loaded||failed;if(!failed)renderList();else{list.setAttribute('aria-busy','false');byId('count').textContent='Loading failed';if(!loaded)byId('new').disabled=true}}}
+}
+async function copy(text){try{await navigator.clipboard.writeText(text)}catch{const field=el('textarea');field.value=text;document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw Error('Copy unavailable. Download Markdown instead.')}status('Copied to clipboard')}
+function download(bytes,name,type='text/markdown;charset=utf-8'){const blob=new Blob([bytes],{type}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status('Export ready')}
+function contextPack(items){return items.map(noteMarkdown).join('\n\n---\n\n')}
+const selectedNotes=()=>[...selectedIds].map(id=>notes.get(id)).filter(n=>n&&!n.deletedAt);
+const current=()=>notes.get(selected);
+function handleCopy(text){copy(text).catch(e=>status(e.message,true))}
+q.addEventListener('input',()=>{clearTimeout(searchTimer);limit=80;searchTimer=setTimeout(renderList,60)});
+byId('clear').onclick=()=>{q.value='';clearTimeout(searchTimer);limit=80;renderList();q.focus()};
+tagSearch.addEventListener('input',renderTags);
+for(const b of filterButtons)b.onclick=()=>{if(!allowLeave())return;filter=b.dataset.filter;tagFilters.clear();selectedIds.clear();limit=80;selecting=false;updateFilters();renderTags();renderList();if(selected&&!matchesFilter(notes.get(selected)??{})){selected=null;dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=true;byId('empty-note').hidden=false;renderDetail();mobile('list')}};
+byId('more').onclick=()=>{limit+=80;renderList()};
+byId('select').onclick=()=>{selecting=!selecting;if(!selecting)selectedIds.clear();renderList()};
+byId('select-all').onclick=()=>{const eligible=results.filter(r=>!r.item.deletedAt);const all=eligible.every(r=>selectedIds.has(r.item.id));for(const r of eligible)all?selectedIds.delete(r.item.id):selectedIds.add(r.item.id);renderList()};
+byId('copy-selected').onclick=()=>handleCopy(contextPack(selectedNotes()));
+byId('export-selected').onclick=()=>download(contextPack(selectedNotes()),'selected-notes.md');
+byId('new').onclick=()=>enterEditor(null);byId('edit').onclick=()=>enterEditor(current());
+byId('copy').onclick=()=>handleCopy(noteMarkdown(current()));
+byId('pin').onclick=()=>{byId('note-more').open=false;change('pin')};byId('trash').onclick=()=>{byId('note-more').open=false;byId('trash-dialog').showModal()};byId('restore').onclick=()=>{byId('note-more').open=false;change('restore')};
+byId('cancel-trash').onclick=()=>byId('trash-dialog').close();byId('confirm-trash').onclick=()=>{byId('trash-dialog').close();change('trash')};
+byId('markdown').onclick=()=>download(noteMarkdown(current()),filename(current()));
+byId('url').onclick=()=>handleCopy(location.origin+BASE+'/note/'+selected+'.md');
+byId('mobile-back').onclick=()=>{if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;mobile('list');renderDetail()}};
+byId('editor').addEventListener('input',()=>{dirty=true});byId('editor').addEventListener('submit',save);
+byId('cancel').onclick=()=>{if(allowLeave()){dirty=false;openNote(editing?.id??null,{force:true});if(!selected)mobile('list')}};
+byId('mode-write').onclick=()=>setPreview(false);byId('mode-preview').onclick=()=>setPreview(true);byId('add-link').onclick=()=>addLink();
+byId('export').onclick=()=>byId('export-dialog').showModal();byId('close-export').onclick=()=>byId('export-dialog').close();
+byId('export-md').onclick=()=>{download(contextPack(sorted([...notes.values()].filter(n=>!n.deletedAt))),'my-notes.md');byId('export-dialog').close()};
+byId('export-json').onclick=()=>{download(JSON.stringify(exportBackup([...notes.values()]),null,2),'my-notes-backup.json','application/json');byId('export-dialog').close()};
+byId('import-json').onclick=()=>byId('import-file').click();
+byId('import-file').onchange=async()=>{
+ const file=byId('import-file').files[0];byId('import-file').value='';if(!file)return;
+ try{if(file.size>20*1024*1024)throw Error('Import file is larger than 20 MB. Split the backup first.');pendingImport=validateBackup(JSON.parse(await file.text()));const missing=pendingImport.filter(n=>!notes.has(n.id)).length;if(pendingImport.some(n=>new TextEncoder().encode(JSON.stringify({schema:1,notes:[n]})).length>250000))throw Error('A note exceeds the import size limit.');byId('import-summary').textContent=missing+' new notes; '+(pendingImport.length-missing)+' existing notes will be kept unchanged.';byId('export-dialog').close();byId('import-dialog').showModal()}catch(error){pendingImport=null;byId('export-dialog').close();status(error.message,true)}
+};
+byId('cancel-import').onclick=()=>{pendingImport=null;byId('import-dialog').close()};
+byId('confirm-import').onclick=async()=>{
+ if(!pendingImport||saving)return;const items=pendingImport;pendingImport=null;byId('import-dialog').close();setSaving(true);let inserted=0,skipped=0;status('Importing notes…');
+ try{let batch=[],bytes=32;const encoder=new TextEncoder();const send=async()=>{if(!batch.length)return;const response=await api('/import','POST',{schema:1,notes:batch});inserted+=response.inserted;skipped+=response.skipped;batch=[];bytes=32;status('Imported '+inserted+' notes…')};for(const n of items){const size=encoder.encode(JSON.stringify(n)).length+1;if(bytes+size>250000)await send();batch.push(n);bytes+=size}await send();await load();status('Imported '+inserted+' · kept '+skipped+' existing notes.')}catch(error){await load();status('Import stopped after '+inserted+' imports. Retry the same file safely. '+error.message,true)}finally{setSaving(false)}
+};
+document.addEventListener('click',event=>{const menu=byId('note-more');if(menu.open&&!menu.contains(event.target))menu.open=false});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&byId('note-more').open){byId('note-more').open=false;byId('note-more').querySelector('summary').focus()}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=!notes.has(selected);byId('empty-note').hidden=notes.has(selected);renderDetail();mobile('list');q.focus()}}if(event.key==='Escape'&&document.activeElement===q){q.value='';renderList()}});
+window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=''}});
+load();

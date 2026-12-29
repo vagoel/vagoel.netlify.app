@@ -7,3 +7,7 @@ dist
 .netlify
 
 .scratch/
+
+# Generated private Notes browser bundle
+apps/notes/generated-client.mjs
+apps/notes/generated-search.mjs

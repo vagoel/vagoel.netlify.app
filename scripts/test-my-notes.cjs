@@ -1,0 +1,59 @@
+/* Local Playwright browser fixtures. No live website requests, account access,
+   credentials, production database, or listening port. */
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const pw=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=process.env.NOTES_BROWSER||'chromium';
+const origin='https://www.vagoel.com',base='/tools/notes',root=path.resolve(__dirname,'..');
+(async()=>{
+ const {gateway}=await import('../apps/notes/gateway.mjs'),{gateway:toolsGateway}=await import('../apps/tools/gateway.mjs');
+ const {MemoryNotesRepository}=await import('../apps/notes/repository.mjs'),{newNote}=await import('../apps/notes/model.mjs');
+ const note=(title,description,content,tags,pinned=false)=>newNote({title,description,content,tags,pinned,links:[]});
+ const seeds=[note('CSS layout checklist','Responsive layouts without shifts','## Responsive layouts\n\n- Use Grid for page structure.\n- Reserve space for loading content.\n\n[Grid](https://developer.mozilla.org/)',['CSS','Layout'],true),note('View transitions','Smooth page changes','## Motion\n\nUse reduced motion.',['Animation','CSS']),note('Playwright smoke tests','Quick checks for critical UI','Use WebKit and Chromium.',['Testing']),note('Security checklist','Safe clients','Unique findable phrase: postgresql migration. <img src=x onerror=alert(1)> ![tracking](https://example.test/pixel.png) [bad](javascript:alert(1))',['Security'])];
+ for(let i=0;i<520;i++)seeds.push(note('Engineering reference '+i,'Example technical note','Useful sample content for testing full text and responsive search.',['Fixture']));
+ const repo=new MemoryNotesRepository(seeds),owner='owner@example.test',browser=await pw[engine].launch({headless:true}),page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true});
+ let workerRequests=0,searchMs=0;let identity='owner',apiCalls=0,fail=false,putDelay=0;const errors=[],external=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.__violations=[];document.addEventListener('securitypolicyviolation',e=>window.__violations.push(e.violatedDirective+' '+e.blockedURI))});
+ await page.route('**/*',async route=>{
+  const r=route.request(),url=new URL(r.url());if(url.origin!==origin){external.push(r.url());return route.abort()}
+  const auth={user:identity==='none'?null:{email:identity==='owner'?owner:'other@example.test'},ownerEmail:owner,signIn:()=>new Response('Sign in',{status:401}),repository:fail?null:repo};
+  if(url.pathname===base+'/search.js')workerRequests++;
+  if(url.pathname.startsWith(base+'/api')){apiCalls++;if(putDelay&&r.method()!=='GET')await new Promise(resolve=>setTimeout(resolve,putDelay))}
+  const req=new Request(r.url(),{method:r.method(),headers:await r.allHeaders(),body:r.postData()||undefined});
+  const res=await (url.pathname===base||url.pathname.startsWith(base+'/')?gateway(req,auth):toolsGateway(req,auth));return route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
+ });
+ try{
+  await page.goto(origin+base);await page.locator('#count').filter({hasText:'524 notes'}).waitFor();await page.locator('#note-list[aria-busy=false]').waitFor();
+  const calls=apiCalls;assert.ok(calls>1,'paginated index loaded');assert.ok(workerRequests>0,'local search worker requested');
+  const search=page.locator('#search'),row=page.locator('[data-note-id]');
+  const t=Date.now();await search.fill('CSS layot');await page.getByRole('button',{name:/CSS layout checklist/}).waitFor();await page.waitForFunction(()=>document.querySelector('#count').textContent==='1 note');searchMs=Date.now()-t;assert.ok(searchMs<1500,'fuzzy search under generous CPU limit');assert.equal(apiCalls,calls,'no network request during search');
+  assert.ok(await page.locator('mark').count()>0,'match highlighted');
+  await page.getByRole('button',{name:/CSS layout checklist/}).click();assert.match(await page.locator('#body').innerText(),/Use Grid/);
+  const top=await page.locator('.detail-toolbar').boundingBox();await page.locator('#clear').click();await page.locator('#tag-search').fill('Animation');await page.getByRole('button',{name:'Animation',exact:true}).click();assert.equal(await row.count(),1);assert.match(await row.first().innerText(),/View transitions/);
+  await page.getByRole('button',{name:'Animation',exact:true}).click();await page.locator('#tag-search').clear();
+  await search.fill('postgresql migration');await page.getByRole('button',{name:/Security checklist/}).click();assert.match(await page.locator('#body').innerText(),/postgresql/);assert.equal(await page.locator('#body img').count(),0);assert.equal(await page.locator('#body a[href^="javascript:"]').count(),0);assert.equal((await page.locator('.detail-toolbar').boundingBox()).y,top.y);
+  await page.locator('#new').click();await page.locator('#note-title').fill('My private test note');await page.locator('#note-description').fill('Useful description');await page.locator('#note-tags-input').fill('TypeScript, Patterns');await page.locator('#note-body').fill('## Example\n\n- **Safe Markdown**\n\n\`\`\`js\nconst n = 42\n\`\`\`');await page.locator('#add-link').click();await page.getByLabel('Link label').fill('Docs');await page.getByLabel('Link URL').fill('https://example.com/docs');await page.locator('#note-pinned').check();
+  await page.locator('#mode-preview').click();assert.match(await page.locator('#editor-preview').innerText(),/Safe Markdown/);await page.locator('#mode-write').click();putDelay=300;
+  await page.locator('#save').click();await page.locator('#save').filter({hasText:'Saving…'}).waitFor();await page.locator('#title').filter({hasText:'My private test note'}).waitFor();assert.match(await page.locator('#message').innerText(),/Saved/);putDelay=0;
+  assert.ok(await page.getByRole('link',{name:'Docs ↗'}).isVisible());
+  let noteId=(await repo.list({limit:10000})).find(n=>n.title==='My private test note').id;
+  await page.reload();await page.locator('#note-list[aria-busy=false]').waitFor();await search.fill('My private test note');await page.getByRole('button',{name:/My private test note/}).click();
+  await page.locator('#edit').click();await page.locator('#note-description').fill('Updated description');await page.locator('#save').click();await page.locator('#description').filter({hasText:'Updated description'}).waitFor();
+  const promised=page.waitForEvent('download');await page.locator('#markdown').click();const download=await promised;assert.match(download.suggestedFilename(),/my-private-test-note.*\.md/);const p=await download.path();assert.match(fs.readFileSync(p,'utf8'),/Updated description/);
+  await page.locator('#note-more summary').click();await page.locator('#trash').click();await page.locator('#confirm-trash').click();await page.locator('#note-more summary').waitFor();await page.waitForFunction(()=>document.querySelector('#message').textContent==='Moved to Trash');assert.ok((await repo.get(noteId)).deletedAt);await page.locator('#note-more summary').click();await page.locator('#restore').click();await page.locator('#edit').waitFor();assert.equal((await repo.get(noteId)).deletedAt,null);
+  await page.locator('#clear').click({force:true}).catch(()=>{});await search.fill('My private test note');await page.waitForFunction(()=>document.querySelector('#count').textContent==='1 note');await page.locator('#select').click();await page.getByRole('checkbox',{name:'Select My private test note'}).check();assert.equal(await page.locator('#export-selected').innerText(),'Markdown (1)');const pack=page.waitForEvent('download');await page.locator('#export-selected').click();assert.equal((await pack).suggestedFilename(),'selected-notes.md');await page.locator('#select').click();await page.locator('#export').click();const backup=page.waitForEvent('download');await page.locator('#export-json').click();const backupFile=await (await backup).path();const data=JSON.parse(fs.readFileSync(backupFile,'utf8'));assert.equal(data.notes.length,525);assert.equal(data.schema,1);
+  await page.locator('#export').click();await page.locator('#import-file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});await page.locator('#confirm-import').click();await page.getByText('Imported 0 · kept 525 existing notes.',{exact:true}).waitFor();
+  for(const width of [1440,1024,768,641,640,390,320]){
+   await page.setViewportSize({width,height:900});await page.waitForTimeout(50);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,width);
+   if(width===390){await page.locator('#mobile-back').click();await page.getByRole('button',{name:/My private test note/}).click();assert.equal(await page.locator('.sidebar').isVisible(),false);assert.equal(await page.locator('#note').isVisible(),true);if(process.env.NOTES_SCREENSHOTS==='1')await page.screenshot({path:path.join(root,'.scratch','notes-'+engine+'-mobile.png')})}
+   if(width===1440&&process.env.NOTES_SCREENSHOTS==='1'){await search.fill('');await page.waitForFunction(()=>document.querySelector('#count').textContent==='525 notes');await page.screenshot({path:path.join(root,'.scratch','notes-'+engine+'-desktop.png')});await search.fill('My private test note');await page.waitForFunction(()=>document.querySelector('#count').textContent==='1 note')}
+  }
+  await page.setViewportSize({width:1440,height:900});await page.locator('#theme').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');await page.reload();await page.locator('#note-list[aria-busy=false]').waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  await page.locator('#search').focus();await page.keyboard.press('Escape');await page.keyboard.press('Control+k');assert.equal(await page.evaluate(()=>document.activeElement.id),'search');
+  assert.deepEqual(await page.evaluate(()=>window.__violations),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+  identity='none';assert.equal((await page.goto(origin+base)).status(),401);assert.equal((await page.goto(origin+base+'/api')).status(),401);await page.goto(origin+'/tools');assert.doesNotMatch(await page.locator('body').innerText(),/My Notes/);
+  identity='other';assert.equal((await page.goto(origin+base)).status(),403);
+  identity='owner';await page.goto(origin+'/tools');assert.equal(await page.getByRole('link',{name:/My Notes/}).getAttribute('href'),base);
+  fail=true;await page.goto(origin+base);await page.getByText('Retry loading',{exact:true}).waitFor();assert.match(await page.locator('#message').innerText(),/not configured/);fail=false;await page.getByText('Retry loading',{exact:true}).click();await page.locator('#note-list[aria-busy=false]').waitFor();assert.equal(await page.locator('#new').isEnabled(),true);
+  console.log(engine,'fuzzy result ready in '+searchMs+' ms including debounce; 525 notes; paginated index, typo/tag/body search, safe Markdown, CRUD, trash/restore, export, theme, 7 widths, no external network/CSP errors, private catalog and auth PASS');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

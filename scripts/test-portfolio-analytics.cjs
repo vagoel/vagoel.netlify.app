@@ -72,7 +72,7 @@ function fixture(days,empty=false){
    await page.getByText('No public tools published yet.',{exact:true}).waitFor();
    assert.equal(await page.locator('[data-tool]').count(),0);
    assert.equal(await page.getByRole('link',{name:'Owner sign-in'}).getAttribute('href'),'/tools/sign-in');
-   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk/);
+   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk|My Notes/);
   }
   assert.equal((await page.goto(origin+'/tools/sign-in')).status(),401);
   auth='owner';assert.equal((await page.goto(origin+'/tools')).status(),200);
@@ -92,7 +92,7 @@ function fixture(days,empty=false){
   await page.getByRole('button',{name:'Public',exact:true}).click();
   assert.equal(await page.locator('[data-tool]:visible').count(),0);
   await page.getByRole('button',{name:'Private',exact:true}).click();
-  assert.equal(await page.locator('[data-tool]:visible').count(),2);
+  assert.equal(await page.locator('[data-tool]:visible').count(),3);
   for(const width of [1440,768,390,320]){
    await page.setViewportSize({width,height:900});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Tools '+width);
