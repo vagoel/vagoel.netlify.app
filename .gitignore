@@ -14,3 +14,6 @@ apps/notes/generated-search.mjs
 
 # Generated private Tech Stack Builder browser bundles
 apps/tech-stack/generated-*.mjs
+
+# Generated private LinkedIn Learning browser bundles
+apps/linkedin-learning/generated-*.mjs

@@ -22,5 +22,5 @@ test('all portfolio tool pages derive theme markup, styles and motion from the s
   assert.ok((page.THEME??page.JS).includes(PRIVATE_THEME_JS),app.name+' shared theme runtime');
   checked.push(app.name);
  }
- for(const name of ['analytics','notes','tech-stack','tools'])assert.ok(checked.includes(name),name);
+ for(const name of ['analytics','notes','tech-stack','linkedin-learning','tools'])assert.ok(checked.includes(name),name);
 });

@@ -7,7 +7,7 @@ const ownerEmail='owner@example.test',origin='https://www.vagoel.com';
 const auth={ownerEmail,user:{email:ownerEmail},signIn:()=>new Response('Login',{status:401,headers:{'x-nf-sign-in':'/tools'}})};
 const request=(path,init)=>new Request(origin+path,init);
 const anonymous={...auth,user:null}, other={...auth,user:{email:'other@example.test'}};
-const privatePattern=/Dubai Research Desk|Abu Dhabi Research Desk|My Notes|Tech Stack Builder|\/tools\/notes|\/dubai\/realEstate|\/abudhabi\/realEstate|ADREC|DLD|owner@example.test/;
+const privatePattern=/Dubai Research Desk|Abu Dhabi Research Desk|My Notes|Tech Stack Builder|LinkedIn Learning|\/tools\/linkedin-learning|\/tools\/notes|\/dubai\/realEstate|\/abudhabi\/realEstate|ADREC|DLD|owner@example.test/;
 test('catalog filters private metadata server-side for anonymous or other account',async()=>{
  for(const context of [anonymous,other,{...auth,ownerEmail:null}]){
   for(const path of ['/tools','/tools/','/tools/app.css','/tools/app.js']){
@@ -22,7 +22,7 @@ test('catalog filters private metadata server-side for anonymous or other accoun
  }
  const owner=await gateway(request('/tools'),auth);
  assert.equal(owner.status,200);assert.match(owner.headers.get('cache-control'),/no-store/);assert.equal(owner.headers.get('x-robots-tag'),'noindex, nofollow');
- const html=await owner.text();for(const route of ['/dubai/realEstate/txns','/abudhabi/realEstate/txns','/analytics','/tools/notes','/tools/tech-stack'])assert.ok(html.includes('href="'+route+'"'));
+ const html=await owner.text();for(const route of ['/dubai/realEstate/txns','/abudhabi/realEstate/txns','/analytics','/tools/notes','/tools/tech-stack','/tools/linkedin-learning'])assert.ok(html.includes('href="'+route+'"'));
  assert.match(html,/data-visibility="private"/);assert.doesNotMatch(html,/reading-list|static.cloudflareinsights|token|owner@example.test/);
  assert.equal((await gateway(request('/tools/sign-in'),anonymous)).headers.get('x-nf-sign-in'),'/tools');
  assert.equal((await gateway(request('/tools/sign-in'),other)).status,403);
