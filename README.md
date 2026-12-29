@@ -4,7 +4,7 @@
 
 Interactive 3D resume — a scroll-driven 3D world built from a career timeline. Scroll (or swipe, or press the arrow keys) and an avatar runs through each level: roles, skill constellation, side quest, trophies and certifications.
 
-Stack: Vite, TypeScript, Three.js. No UI framework.
+Stack: Vite, TypeScript, Three.js. No UI framework. Netlify builds on Node.js 26 LTS; local development should use Node.js 26.
 
 ```bash
 npm install
