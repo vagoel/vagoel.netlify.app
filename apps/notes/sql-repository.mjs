@@ -20,6 +20,14 @@ export class SqlNotesRepository {
   return {inserted,skipped:notes.length-inserted};
  }
  async replace(note,version){const v=values(note);const result=await this.query('UPDATE notes SET title=?,description=?,content=?,tags=?,links=?,pinned=?,created_at=?,updated_at=?,version=?,deleted_at=? WHERE id=? AND version=? RETURNING '+cols,[...v.slice(1),note.id,version]);if(!result.length)throw new NoteError('Note was changed elsewhere. Reload before saving.',409);return decode(result[0])}
+ async getShare(id){return (await this.query('SELECT s.token FROM note_shares s JOIN notes n ON n.id=s.note_id WHERE s.note_id=? AND n.deleted_at IS NULL',[id]))[0]?.token??null}
+ async createShare(id,token){
+  // One atomic statement; repeated requests reuse the existing link. No link for Trash.
+  const rows=await this.query('INSERT INTO note_shares (note_id,token) SELECT id,? FROM notes WHERE id=? AND deleted_at IS NULL ON CONFLICT(note_id) DO UPDATE SET token=note_shares.token RETURNING token',[token,id]);
+  if(!rows.length)throw new NoteError('Not found',404);return rows[0].token;
+ }
+ async revokeShare(id){await this.query('DELETE FROM note_shares WHERE note_id=?',[id])}
+ async getShared(token){return decode((await this.query('SELECT '+cols+' FROM notes WHERE id=(SELECT note_id FROM note_shares WHERE token=?) AND deleted_at IS NULL',[token]))[0])}
 }
 // Only this function knows Cloudflare's REST API. No secrets ever go to clients.
 export function d1Repository(config={}){const query=createD1Query(config);return query?new SqlNotesRepository(query):null}

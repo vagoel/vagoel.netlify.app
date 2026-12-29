@@ -31,8 +31,10 @@ export function validateBackup(value){
  });
 }
 export function exportBackup(notes){return {schema:SCHEMA,exportedAt:new Date().toISOString(),notes}}
-export function noteMarkdown(note){
- const metadata={id:note.id,title:note.title,description:note.description,tags:note.tags,links:note.links,pinned:note.pinned,createdAt:note.createdAt,updatedAt:note.updatedAt,version:note.version,deletedAt:note.deletedAt};
+export const isShareToken=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+export const newShareToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+export function noteMarkdown(note,{publicShare=false}={}){
+ const metadata=publicShare?{title:note.title,description:note.description,tags:note.tags,links:note.links,updatedAt:note.updatedAt}:{id:note.id,title:note.title,description:note.description,tags:note.tags,links:note.links,pinned:note.pinned,createdAt:note.createdAt,updatedAt:note.updatedAt,version:note.version,deletedAt:note.deletedAt};
  // JSON scalar/array/object values are valid YAML 1.2 and preserve quotes, escapes and Unicode.
  return '---\n'+Object.entries(metadata).map(([key,value])=>key+': '+JSON.stringify(value)).join('\n')+'\n---\n\n# '+note.title.replace(/[\r\n]+/g,' ')+'\n\n'+(note.description?note.description+'\n\n':'')+note.content+'\n'+(note.links.length?'\n## References\n'+note.links.map(l=>'- '+l.label.replace(/[\r\n]+/g,' ')+' — '+l.url).join('\n')+'\n':'');
 }

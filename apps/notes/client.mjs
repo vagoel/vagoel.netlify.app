@@ -94,7 +94,7 @@ function renderDetail(){
  byId('title').textContent=n.title;byId('updated').textContent=(n.deletedAt?'Moved to Trash ':'Updated ')+date(n.deletedAt||n.updatedAt);byId('description').textContent=n.description;
  byId('note-tags').replaceChildren(...n.tags.map(t=>el('span','tag',t)));byId('body').innerHTML=md.render(n.content);
  const linkList=byId('links');linkList.replaceChildren();for(const link of n.links){if(!allowedUrl(link.url))continue;const li=el('li'),a=el('a','',link.label+' ↗');a.href=link.url;a.target='_blank';a.rel='noopener noreferrer';li.append(a);linkList.append(li)}
- byId('references').hidden=!linkList.children.length;byId('pin').textContent=n.pinned?'Unpin':'Pin';byId('pin').setAttribute('aria-pressed',String(n.pinned));byId('url').hidden=!!n.deletedAt;byId('markdown').hidden=!!n.deletedAt;
+ byId('references').hidden=!linkList.children.length;byId('pin').textContent=n.pinned?'Unpin':'Pin';byId('pin').setAttribute('aria-pressed',String(n.pinned));byId('share').hidden=!!n.deletedAt;byId('markdown').hidden=!!n.deletedAt;
 }
 function enterEditor(n){
  if(!allowLeave())return;editing=n||{id:null,version:null,title:'',description:'',content:'',tags:[],links:[],pinned:false};dirty=false;selected=n?.id??null;
@@ -134,7 +134,51 @@ byId('copy').onclick=()=>handleCopy(noteMarkdown(current()));
 byId('pin').onclick=()=>{byId('note-more').open=false;change('pin')};byId('trash').onclick=()=>{byId('note-more').open=false;byId('trash-dialog').showModal()};byId('restore').onclick=()=>{byId('note-more').open=false;change('restore')};
 byId('cancel-trash').onclick=()=>byId('trash-dialog').close();byId('confirm-trash').onclick=()=>{byId('trash-dialog').close();change('trash')};
 byId('markdown').onclick=()=>download(noteMarkdown(current()),filename(current()));
-byId('url').onclick=()=>handleCopy(location.origin+BASE+'/note/'+selected+'.md');
+
+// Public access is opt-in for one note. A read-only status request never creates a link.
+let shareId=null,shareTokenUrl=null,shareBusy=false,shareReady=false,shareGeneration=0;
+const shareDialog=byId('share-dialog');
+function shareState(message,error=false){const node=byId('share-state');node.textContent=message;node.dataset.error=String(error)}
+function shareControls(){
+ byId('public-link').disabled=!shareReady||shareBusy;
+ byId('private-link').disabled=shareBusy;
+ byId('revoke-share').hidden=!shareTokenUrl;
+ byId('revoke-share').disabled=shareBusy;
+ byId('close-share').disabled=shareBusy;
+ byId('copy-share-again').disabled=shareBusy;
+}
+function showShareUrl(url){byId('share-copy-field').hidden=!url;byId('share-url').value=url||''}
+function validShareUrl(url){return typeof url==='string'&&url.startsWith(location.origin+BASE+'/share/')&&/^[0-9a-f]{64}\.md$/.test(url.slice((location.origin+BASE+'/share/').length))}
+function updateShare(result){if(result.url!==null&&!validShareUrl(result.url))throw Error('Invalid sharing response.');shareTokenUrl=result.url;shareReady=true;shareControls()}
+async function copyShare(url){
+ showShareUrl(url);
+ try{await navigator.clipboard.writeText(url);shareState('Link copied to clipboard.')}
+ catch{const field=byId('share-url');field.focus();field.select();let copied=false;try{copied=document.execCommand('copy')}catch{}shareState(copied?'Link copied to clipboard.':'Select and copy the URL above.')}
+}
+byId('share').onclick=async()=>{
+ const note=current();if(!note||note.deletedAt)return;
+ const generation=++shareGeneration;shareId=note.id;shareTokenUrl=null;shareBusy=false;shareReady=false;showShareUrl(null);shareState('Checking sharing status…');shareControls();shareDialog.showModal();
+ try{const result=await api('/'+note.id+'/share');if(generation!==shareGeneration)return;updateShare(result);shareState(shareTokenUrl?'Public sharing is active. Revoke it anytime.':'This note is private. Public link creates read-only access.')}
+ catch(error){if(generation!==shareGeneration)return;shareState(error.message,true)}
+};
+byId('private-link').onclick=()=>copyShare(location.origin+BASE+'/note/'+shareId+'.md');
+byId('public-link').onclick=async()=>{
+ if(!shareReady||shareBusy||!shareId)return;
+ shareBusy=true;shareControls();
+ try{shareState(shareTokenUrl?'Checking public link…':'Creating public link…');updateShare(await api('/'+shareId+'/share','POST',{confirmed:true}));await copyShare(shareTokenUrl)}
+ catch(error){shareState(error.message,true)}finally{shareBusy=false;shareControls()}
+};
+byId('copy-share-again').onclick=()=>{const url=byId('share-url').value;if(url)copyShare(url)};
+byId('revoke-share').onclick=async()=>{
+ if(!shareTokenUrl||shareBusy)return;
+ shareBusy=true;shareControls();shareState('Revoking link…');
+ try{updateShare(await api('/'+shareId+'/share','DELETE',{confirmed:true}));showShareUrl(null);shareState('Public link revoked. This note is private.')}
+ catch(error){shareState(error.message,true)}finally{shareBusy=false;shareControls()}
+};
+byId('close-share').onclick=()=>{if(!shareBusy)shareDialog.close()};
+shareDialog.addEventListener('cancel',event=>{if(shareBusy)event.preventDefault()});
+shareDialog.addEventListener('close',()=>{++shareGeneration;shareId=null;shareTokenUrl=null;showShareUrl(null)});
+
 byId('mobile-back').onclick=()=>{if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;mobile('list');renderDetail();const target=[...list.querySelectorAll('[data-note-id]')].find(b=>b.dataset.noteId===selected);(target||q).focus({preventScroll:true})}};
 byId('editor').addEventListener('input',()=>{dirty=true});byId('editor').addEventListener('submit',save);
 byId('cancel').onclick=()=>{if(allowLeave()){dirty=false;openNote(editing?.id??null,{force:true});if(!selected)mobile('list')}};
@@ -153,6 +197,6 @@ byId('confirm-import').onclick=async()=>{
  try{let batch=[],bytes=32;const encoder=new TextEncoder();const send=async()=>{if(!batch.length)return;const response=await api('/import','POST',{schema:1,notes:batch});inserted+=response.inserted;skipped+=response.skipped;batch=[];bytes=32;status('Imported '+inserted+' notes…')};for(const n of items){const size=encoder.encode(JSON.stringify(n)).length+1;if(bytes+size>250000)await send();batch.push(n);bytes+=size}await send();await load();status('Imported '+inserted+' · kept '+skipped+' existing notes.')}catch(error){await load();status('Import stopped after '+inserted+' imports. Retry the same file safely. '+error.message,true)}finally{setSaving(false)}
 };
 document.addEventListener('click',event=>{const menu=byId('note-more');if(menu.open&&!menu.contains(event.target))menu.open=false});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&byId('note-more').open){byId('note-more').open=false;byId('note-more').querySelector('summary').focus()}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=!notes.has(selected);byId('empty-note').hidden=notes.has(selected);renderDetail();mobile('list');q.focus()}}if(event.key==='Escape'&&document.activeElement===q){q.value='';renderList()}});
+document.addEventListener('keydown',event=>{if(shareDialog.open)return;if(event.key==='Escape'&&byId('note-more').open){byId('note-more').open=false;byId('note-more').querySelector('summary').focus()}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=!notes.has(selected);byId('empty-note').hidden=notes.has(selected);renderDetail();mobile('list');q.focus()}}if(event.key==='Escape'&&document.activeElement===q){q.value='';renderList()}});
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=''}});
 load();
