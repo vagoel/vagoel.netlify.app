@@ -2,7 +2,8 @@
 
 Private, manually curated technology registry and reusable project blueprints at `/tools/tech-stack`.
 
-- Classify a technology in several editable categories; record purpose, links, versions, tags, experience, use/avoid guidance and licensing/cost notes.
+- Browse a responsive card registry; add and edit technologies in a focused side drawer. Classify technologies in several editable categories; record purpose, links, versions, tags, experience, use/avoid guidance and licensing/cost notes.
+- Archive and restore technologies or blueprints, or permanently delete either after an explicit confirmation. Deleting a registry record retains independent snapshots in saved blueprints, marked as deleted from the registry and no longer refreshable. Deleting a blueprint removes only that blueprint. No database migration is needed.
 - Choose one or many technologies per classification. A saved blueprint stores a snapshot of each selected technology, with explicit project-specific version, rationale and integration notes. Refresh snapshots explicitly when wanted.
 - Build new-project or migration instructions, copy/download deterministic Markdown, or export a versioned JSON backup. Import combines records by their stable identities without overwriting existing records.
 - Search is local in a worker, with exact matches ahead of fuzzy results. There is no AI API or external search dependency.
