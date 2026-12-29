@@ -16,6 +16,8 @@ test('all portfolio tool pages derive theme markup, styles and motion from the s
   const expected=html.includes(PRIVATE_MOBILE_THEME_BUTTON)?2:1;
   assert.equal((html.match(/data-theme-toggle/g)||[]).length,expected,app.name+' only shared theme controls');
   assert.ok(page.CSS.includes(PRIVATE_CSS),app.name+' shared palette and motion CSS');
+  assert.match(page.CSS,/--keyboard-focus-surface:/,app.name+' shared keyboard surface');
+  assert.doesNotMatch(page.CSS,/\boutline\s*:\s*[^;}]*\b(?:solid|dashed|dotted|double|auto)\b/i,app.name+' must not reintroduce focus rings');
   assert.equal(page.CSS.split(ICON_THEME_CSS).length-1,1,app.name+' motion CSS only once');
   assert.ok((page.THEME??page.JS).includes(PRIVATE_THEME_JS),app.name+' shared theme runtime');
   checked.push(app.name);
