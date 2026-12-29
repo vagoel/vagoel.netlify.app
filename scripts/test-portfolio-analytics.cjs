@@ -66,15 +66,33 @@ function fixture(days,empty=false){
   auth='none';const denied=await page.goto(origin+'/analytics');assert.equal(denied.status(),401);
   const deniedApi=await page.goto(origin+'/analytics/api?days=7');assert.equal(deniedApi.status(),401);
   auth='other';assert.equal((await page.goto(origin+'/analytics')).status(),403);
-  // The new app directory is owner-only and shares the workspace theme.
-  assert.equal((await page.goto(origin+'/tools')).status(),403);
-  auth='none';assert.equal((await page.goto(origin+'/tools')).status(),401);
-  assert.equal((await page.goto(origin+'/tools/app.js')).status(),401);
+  // The public catalog never contains private tool names, links or keywords.
+  for(const identity of ['other','none']){
+   auth=identity;assert.equal((await page.goto(origin+'/tools')).status(),200);
+   await page.getByText('No public tools published yet.',{exact:true}).waitFor();
+   assert.equal(await page.locator('[data-tool]').count(),0);
+   assert.equal(await page.getByRole('link',{name:'Owner sign-in'}).getAttribute('href'),'/tools/sign-in');
+   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk/);
+  }
+  assert.equal((await page.goto(origin+'/tools/sign-in')).status(),401);
   auth='owner';assert.equal((await page.goto(origin+'/tools')).status(),200);
   await page.getByRole('heading',{name:'Tools',exact:true}).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   assert.equal(await page.getByRole('link',{name:/Dubai Research Desk/}).getAttribute('href'),'/dubai/realEstate/txns');
   assert.equal(await page.getByRole('link',{name:/Abu Dhabi Research Desk/}).getAttribute('href'),'/abudhabi/realEstate/txns');
+  await page.locator('#tool-search').fill('adrec');
+  assert.equal(await page.locator('[data-tool]:visible').count(),1);
+  assert.match(await page.locator('[data-tool]:visible').innerText(),/Abu Dhabi Research Desk/);
+  await page.locator('#tool-search').fill('real estate');
+  assert.equal(await page.locator('[data-tool]:visible').count(),2);
+  await page.locator('#tool-search').fill('not a tool');
+  assert.equal(await page.locator('[data-tool]:visible').count(),0);
+  assert.match(await page.locator('#empty').innerText(),/No matching tools/);
+  await page.locator('#clear-search').click();
+  await page.getByRole('button',{name:'Public',exact:true}).click();
+  assert.equal(await page.locator('[data-tool]:visible').count(),0);
+  await page.getByRole('button',{name:'Private',exact:true}).click();
+  assert.equal(await page.locator('[data-tool]:visible').count(),2);
   for(const width of [1440,768,390,320]){
    await page.setViewportSize({width,height:900});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Tools '+width);
@@ -87,6 +105,6 @@ function fixture(days,empty=false){
   // Existing 3D route still boots/falls back legitimately under the public CSP.
   await page.setViewportSize({width:1440,height:900});await page.goto(origin+'/?view=3d');await page.waitForFunction(()=>document.documentElement.classList.contains('is-3d')||document.documentElement.classList.contains('is-classic'),null,{timeout:60000});await page.waitForTimeout(1000);assert.deepEqual(await page.evaluate(()=>window.__violations),[]);
   assert.equal(beacons.length,priorBeacon+1,'public document only');assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
-  console.log(engine,'public-only beacon, privacy/CSP, authenticated exact route + API, real-data fixture, 4 widths, theme, refresh/error/empty/stale request, private Tools directory, shared theme, 3D route PASS');
+  console.log(engine,'public-only beacon, privacy/CSP, authenticated exact route + API, real-data fixture, 4 widths, theme, refresh/error/empty/stale request, mixed-visibility searchable Tools catalog, shared theme, 3D route PASS');
  }finally{if(release)release();await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

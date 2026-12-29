@@ -9,6 +9,10 @@ export const PRIVATE_SECURITY={
 export function privatePlain(message,status,extra={}){
  return new Response(message,{status,headers:{...PRIVATE_SECURITY,'Content-Type':'text/plain; charset=utf-8',...extra}});
 }
+// An explicit match is required; missing configuration or a different account is not the owner.
+export function isOwner(user,ownerEmail){
+ return typeof ownerEmail==='string'&&!!ownerEmail.trim()&&typeof user?.email==='string'&&user.email.toLowerCase()===ownerEmail.toLowerCase();
+}
 export async function ownerDenial(request,{user,ownerEmail,signIn,html=false}){
  if(typeof ownerEmail!=='string'||!ownerEmail.trim())return privatePlain('Dashboard not configured',503);
  if(!user){
@@ -19,6 +23,6 @@ export async function ownerDenial(request,{user,ownerEmail,signIn,html=false}){
   }
   return privatePlain('Authentication required',401);
  }
- if(typeof user.email!=='string'||user.email.toLowerCase()!==ownerEmail.toLowerCase())return privatePlain('Access denied',403);
+ if(!isOwner(user,ownerEmail))return privatePlain('Access denied',403);
  return null;
 }
