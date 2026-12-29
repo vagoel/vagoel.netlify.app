@@ -1,4 +1,6 @@
 import {SearchIndex} from './search-index.mjs';
+import {parseSearch,tagKey,statusMatches,selectedMatches,buildTagCatalog,TagSearchIndex} from './search-scope.mjs';
+import {UnifiedSearch} from '../../packages/ui/unified-search.mjs';
 import MarkdownIt from 'markdown-it';
 import {noteMarkdown,filename,exportBackup,allowedUrl,validateBackup} from './model.mjs';
 
@@ -14,11 +16,13 @@ function fallbackIndex(){if(fallback)return;worker?.terminate();worker=null;fall
 try{worker=new Worker(BASE+'/search.js');worker.onerror=fallbackIndex;worker.onmessage=event=>{const data=event.data;if(data.error){fallbackIndex();return}if(data.id!==sequence)return;searchResults=data.results;searchPending=false;renderList()}}catch{fallback=new SearchIndex()}
 
 let selected=null,filter='all',editing=null,dirty=false,saving=false,loading=true,loaded=false,failed=false,selecting=false,limit=80,results=[],searchTimer,loadGeneration=0,pendingImport=null;
-const q=byId('search'),tagSearch=byId('tag-search'),list=byId('note-list'),workspace=byId('workspace');
+const q=byId('search'),list=byId('note-list'),workspace=byId('workspace');
+let tagCatalog=null,tagIndex=null,catalogKey='',draftTagKey='',rankedTags=[],draftTagMatches=null;
+const searchUI=new UnifiedSearch({root:byId('unified-search'),input:q,chips:byId('search-chips'),clear:byId('clear'),popover:byId('search-popover'),listbox:byId('search-suggestions'),onInput:()=>{clearTimeout(searchTimer);limit=80;const parsed=refreshTagScope();syncSearch();if(parsed.tagMode&&!parsed.text||!q.value.trim())renderList();else searchTimer=setTimeout(renderList,60)},onTag:chooseTag,onRemove:removeTag,onNote:id=>openNote(id),onClear:clearSearch});
 const sorted=x=>x.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.title.localeCompare(b.title));
 const date=iso=>new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit'}).format(new Date(iso));
 function status(text='',error=false){for(const id of ['message','gallery-message']){const node=byId(id);node.textContent=text;node.dataset.error=String(error)}}
-let galleryScroll=0;function mobile(mode){const old=workspace.dataset.mobile;if(old===mode)return;if(old==='list')galleryScroll=window.scrollY;workspace.dataset.mobile=mode;document.body.classList.toggle('note-open',mode==='detail');if(mode==='detail')window.scrollTo(0,0);else requestAnimationFrame(()=>window.scrollTo(0,galleryScroll))}
+let galleryScroll=0;function mobile(mode){if(mode==='detail')searchUI.close();const old=workspace.dataset.mobile;if(old===mode)return;if(old==='list')galleryScroll=window.scrollY;workspace.dataset.mobile=mode;document.body.classList.toggle('note-open',mode==='detail');if(mode==='detail')window.scrollTo(0,0);else requestAnimationFrame(()=>window.scrollTo(0,galleryScroll))}
 function updateIndex(note){updateBatch([note])}
 function updateBatch(items){for(const note of items)notes.set(note.id,note);revision++;if(worker)worker.postMessage({type:'upsert',notes:items});else fallback.upsert(items)}
 async function api(path='',method='GET',data){
@@ -26,14 +30,29 @@ async function api(path='',method='GET',data){
  let value;try{value=await res.json()}catch{throw new Error(res.status===401||res.status===403?'Your session expired. Sign in again.':'Unable to reach your notes.')}
  if(!res.ok){const error=new Error(value.error||'Unable to reach your notes.');error.status=res.status;throw error}return value;
 }
-function tagsOf(){const tags=new Map();for(const n of notes.values()){if(Boolean(n.deletedAt)!==(filter==='trash'))continue;for(const t of n.tags){const k=t.toLowerCase();if(!tags.has(k))tags.set(k,t)}}return [...tags].sort((a,b)=>a[1].localeCompare(b[1]))}
-function renderTags(){
- const needle=tagSearch.value.trim().toLowerCase(),root=byId('tag-filters'),tags=tagsOf(),active=document.activeElement?.dataset.tag;
- root.replaceChildren();for(const [key,tag] of tags){if(needle&&!key.includes(needle)&&!tagFilters.has(key))continue;const button=el('button','tag-filter',tag);button.type='button';button.dataset.tag=key;button.setAttribute('aria-pressed',String(tagFilters.has(key)));button.onclick=()=>{tagFilters.has(key)?tagFilters.delete(key):tagFilters.add(key);limit=80;renderTags();renderList()};root.append(button)}
- if(active){const next=[...root.children].find(b=>b.dataset.tag===active);next?.focus({preventScroll:true})}
- const datalist=byId('existing-tags');datalist.replaceChildren(...tags.map(([,tag])=>{const opt=el('option');opt.value=tag;return opt}));
+function refreshTagScope(){
+ const key=JSON.stringify([revision,filter,[...tagFilters]]);
+ if(key!==catalogKey){catalogKey=key;tagCatalog=buildTagCatalog(notes.values(),filter,tagFilters);tagIndex=new TagSearchIndex(tagCatalog.entries);draftTagKey='';
+  const datalist=byId('existing-tags');datalist.replaceChildren(...[...tagCatalog.all.values()].sort((a,b)=>a.localeCompare(b)).map(tag=>{const opt=el('option');opt.value=tag;return opt}));
+ }
+ const parsed=parseSearch(q.value),needle=parsed.tagMode?parsed.tagQuery:parsed.text,searchKey=JSON.stringify([key,needle,parsed.tagMode]);
+ if(draftTagKey!==searchKey){draftTagKey=searchKey;rankedTags=tagIndex.search(needle);draftTagMatches=parsed.tagMode&&needle?new Set(rankedTags.map(r=>r.item.key)):null}
+ return parsed;
 }
-function matchesFilter(n){return Boolean(n.deletedAt)===(filter==='trash')&&(filter!=='pinned'||n.pinned)&&[...tagFilters].every(t=>n.tags.some(tag=>tag.toLowerCase()===t))}
+function renderTags(){refreshTagScope();syncSearch()}
+function syncSearch(){
+ const parsed=refreshTagScope(),selected=[...tagFilters].map(key=>({key,label:tagCatalog.all.get(key)??key}));
+ const matches=rankedTags.slice(0,12).map(({item,ranges})=>({type:'tag',...item,ranges,selected:tagFilters.has(item.key),meta:item.count+' '+(item.count===1?'note':'notes')}));
+ // Note suggestions must correspond to this query, not a stale worker response.
+ const ready=!searchPending&&(!parsed.text||searchKey===parsed.text+'\u0000'+revision);
+ const noteSuggestions=parsed.text&&!parsed.tagMode&&ready?results.slice(0,3).map(r=>({type:'note',key:r.item.id,label:r.item.title,ranges:matchRanges(r,'title',r.item.title,parsed.text)})):[];
+ searchUI.setState({selected,tags:matches,notes:noteSuggestions,tagMode:parsed.tagMode,pending:searchPending||!!parsed.text&&!ready});
+}
+function updateSearch(){clearTimeout(searchTimer);limit=80;renderList()}
+function chooseTag(item){const parsed=parseSearch(q.value);if(item.selected){tagFilters.delete(item.key)}else{tagFilters.add(item.key);q.value=parsed.tagMode?parsed.text:''}updateSearch()}
+function removeTag(key){tagFilters.delete(key);updateSearch()}
+function clearSearch(){q.value='';tagFilters.clear();updateSearch()}
+function matchesFilter(n){return !!n?.tags&&statusMatches(n,filter)&&selectedMatches(n,tagFilters)&&(!draftTagMatches||n.tags.some(t=>draftTagMatches.has(tagKey(t))))}
 function highlight(node,text,indices=[]){
  const normalized=[];for(const pair of indices){const start=Math.max(0,pair[0]),end=Math.min(text.length-1,pair[1]);if(end>=start)normalized.push([start,end])}normalized.sort((a,b)=>a[0]-b[0]);const merged=[];for(const p of normalized){const prev=merged.at(-1);if(prev&&p[0]<=prev[1]+1)prev[1]=Math.max(prev[1],p[1]);else merged.push(p)}
  let pos=0;for(const [start,end] of merged){node.append(document.createTextNode(text.slice(pos,start)),el('mark','',text.slice(start,end+1)));pos=end+1}node.append(document.createTextNode(text.slice(pos)));
@@ -45,7 +64,7 @@ function snippet(result,query){
  const txt=n.description||n.content.slice(0,180)||'No description';return {text:txt,ranges:matchRanges(result,n.description?'description':'content',txt,query)};
 }
 function getResults(){
- const query=q.value.trim();
+ const {text:query}=refreshTagScope();
  if(!query){searchPending=false;searchKey='';sequence++;return sorted([...notes.values()].filter(matchesFilter)).map(item=>({item}))}
  const key=query+'\u0000'+revision;
  if(key!==searchKey){
@@ -57,7 +76,10 @@ function getResults(){
  return found.sort((a,b)=>{const rank=r=>r.item.title.toLowerCase()===query.toLowerCase()?0:r.item.tags.some(t=>t.toLowerCase()===query.toLowerCase())?1:r.item.title.toLowerCase().includes(query.toLowerCase())?2:3;return rank(a)-rank(b)||(a.score??0)-(b.score??0)})
 }
 function renderList(){
- const query=q.value.trim();results=getResults();
+ const {text:query}=refreshTagScope(),nextResults=getResults();
+ // Keep prior cards visible while the worker resolves a new query: no blank/flicker frame.
+ if(searchPending&&loaded&&list.children.length){byId('count').textContent='Searching…';list.setAttribute('aria-busy','true');byId('select').disabled=true;syncSearch();return}
+ results=nextResults;
  const previousFocus=document.activeElement?.dataset.noteId;
  list.replaceChildren();
  for(const result of results.slice(0,limit)){
@@ -75,9 +97,9 @@ function renderList(){
   button.onclick=()=>openNote(n.id);row.append(button);list.append(row);
  }
  if(previousFocus){const next=[...list.querySelectorAll('button[data-note-id]')].find(b=>b.dataset.noteId===previousFocus);next?.focus({preventScroll:true})}
- if(!results.length){const message=el('p','muted',failed?'Could not load notes.':loading?'Loading notes…':searchPending?'Searching…':query||tagFilters.size?'No matching notes.':filter==='trash'?'Trash is empty.':filter==='pinned'?'No pinned notes.':'No notes yet. Create your first note.');message.style.removeProperty('margin');list.append(message)}
- byId('count').textContent=(loading?'Loading · ':searchPending?'Searching · ':'')+results.length+' '+(results.length===1?'note':'notes');byId('clear').disabled=!q.value;byId('more').hidden=results.length<=limit;
- list.setAttribute('aria-busy',String(loading||searchPending));byId('select').disabled=!loaded||!results.length||filter==='trash';selectionStatus();
+ if(!results.length){const message=el('p','muted',failed?'Could not load notes.':loading?'Loading notes…':searchPending?'Searching…':query||tagFilters.size||draftTagMatches?'No matching notes.':filter==='trash'?'Trash is empty.':filter==='pinned'?'No pinned notes.':'No notes yet. Create your first note.');message.style.removeProperty('margin');list.append(message)}
+ byId('count').textContent=(loading?'Loading · ':searchPending?'Searching · ':'')+results.length+' '+(results.length===1?'note':'notes');byId('more').hidden=results.length<=limit;
+ list.setAttribute('aria-busy',String(loading||searchPending));byId('select').disabled=!loaded||!results.length||filter==='trash';selectionStatus();syncSearch();
 }
 function selectionStatus(){byId('selection-actions').hidden=!selecting;byId('select').textContent=selecting?'Done':'Select';byId('copy-selected').disabled=!selectedIds.size;byId('export-selected').disabled=!selectedIds.size;byId('export-selected').textContent='Markdown ('+selectedIds.size+')'}
 function allowLeave(){return !saving&&(!dirty||window.confirm('Discard unsaved changes?'))}
@@ -120,10 +142,7 @@ function contextPack(items){return items.map(noteMarkdown).join('\n\n---\n\n')}
 const selectedNotes=()=>[...selectedIds].map(id=>notes.get(id)).filter(n=>n&&!n.deletedAt);
 const current=()=>notes.get(selected);
 function handleCopy(text){copy(text).catch(e=>status(e.message,true))}
-q.addEventListener('input',()=>{clearTimeout(searchTimer);limit=80;searchTimer=setTimeout(renderList,60)});
-byId('clear').onclick=()=>{q.value='';clearTimeout(searchTimer);limit=80;renderList();q.focus()};
-tagSearch.addEventListener('input',renderTags);
-for(const b of filterButtons)b.onclick=()=>{if(!allowLeave())return;filter=b.dataset.filter;tagFilters.clear();selectedIds.clear();limit=80;selecting=false;updateFilters();renderTags();renderList();if(selected&&!matchesFilter(notes.get(selected)??{})){selected=null;dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=true;byId('empty-note').hidden=false;renderDetail();mobile('list')}};
+for(const b of filterButtons)b.onclick=()=>{if(!allowLeave())return;searchUI.close();filter=b.dataset.filter;tagFilters.clear();selectedIds.clear();limit=80;selecting=false;updateFilters();renderTags();renderList();if(selected&&!matchesFilter(notes.get(selected)??{})){selected=null;dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=true;byId('empty-note').hidden=false;renderDetail();mobile('list')}};
 byId('more').onclick=()=>{limit+=80;renderList()};
 byId('select').onclick=()=>{selecting=!selecting;if(!selecting)selectedIds.clear();renderList()};
 byId('select-all').onclick=()=>{const eligible=results.filter(r=>!r.item.deletedAt);const all=eligible.every(r=>selectedIds.has(r.item.id));for(const r of eligible)all?selectedIds.delete(r.item.id):selectedIds.add(r.item.id);renderList()};
@@ -197,6 +216,6 @@ byId('confirm-import').onclick=async()=>{
  try{let batch=[],bytes=32;const encoder=new TextEncoder();const send=async()=>{if(!batch.length)return;const response=await api('/import','POST',{schema:1,notes:batch});inserted+=response.inserted;skipped+=response.skipped;batch=[];bytes=32;status('Imported '+inserted+' notes…')};for(const n of items){const size=encoder.encode(JSON.stringify(n)).length+1;if(bytes+size>250000)await send();batch.push(n);bytes+=size}await send();await load();status('Imported '+inserted+' · kept '+skipped+' existing notes.')}catch(error){await load();status('Import stopped after '+inserted+' imports. Retry the same file safely. '+error.message,true)}finally{setSaving(false)}
 };
 document.addEventListener('click',event=>{const menu=byId('note-more');if(menu.open&&!menu.contains(event.target))menu.open=false});
-document.addEventListener('keydown',event=>{if(shareDialog.open)return;if(event.key==='Escape'&&byId('note-more').open){byId('note-more').open=false;byId('note-more').querySelector('summary').focus()}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=!notes.has(selected);byId('empty-note').hidden=notes.has(selected);renderDetail();mobile('list');q.focus()}}if(event.key==='Escape'&&document.activeElement===q){q.value='';renderList()}});
+document.addEventListener('keydown',event=>{if(shareDialog.open)return;if(event.key==='Escape'&&byId('note-more').open){byId('note-more').open=false;byId('note-more').querySelector('summary').focus()}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(allowLeave()){dirty=false;editing=null;byId('editor').hidden=true;byId('note').hidden=!notes.has(selected);byId('empty-note').hidden=notes.has(selected);renderDetail();mobile('list');q.focus();searchUI.show()}}});
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=''}});
 load();
