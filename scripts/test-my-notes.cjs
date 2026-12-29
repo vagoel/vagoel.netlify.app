@@ -49,6 +49,29 @@ const origin='https://www.vagoel.com',base='/tools/notes',root=path.resolve(__di
   }
   await page.setViewportSize({width:1440,height:900});await page.locator('#theme').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');await page.reload();await page.locator('#note-list[aria-busy=false]').waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.locator('#search').focus();await page.keyboard.press('Escape');await page.keyboard.press('Control+k');assert.equal(await page.evaluate(()=>document.activeElement.id),'search');
+  // Match both Research Desk theme directions, including mobile origin, 600 ms,
+  // independently choreographed sun rays, rapid interruption and no refetch.
+  const themeRoot=page.locator('html'),toggle=page.locator('#theme'),initial=await themeRoot.getAttribute('data-theme'),opposite=t=>t==='dark'?'light':'dark',beforeCalls=apiCalls;
+  const native=await page.evaluate(()=>typeof document.startViewTransition==='function');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  async function reveal(button,next){
+   await button.click();
+   if(native){
+    await page.waitForFunction(()=>document.documentElement.dataset.themeReveal==='active'&&getComputedStyle(document.documentElement,'::view-transition-new(root)').animationName==='theme-reveal-circle');
+    const geometry=await page.evaluate(()=>{const root=document.documentElement,b=document.querySelector('[data-theme-reveal-source]'),r=b.getBoundingClientRect(),s=getComputedStyle(root);return {x:parseFloat(s.getPropertyValue('--theme-origin-x')),y:parseFloat(s.getPropertyValue('--theme-origin-y')),radius:parseFloat(s.getPropertyValue('--theme-radius')),cx:r.x+r.width/2,cy:r.y+r.height/2,expectedRadius:Math.hypot(Math.max(r.x+r.width/2,innerWidth-r.x-r.width/2),Math.max(r.y+r.height/2,innerHeight-r.y-r.height/2)),duration:getComputedStyle(root,'::view-transition-new(root)').animationDuration,icon:getComputedStyle(root,'::view-transition-new(theme-switch-icon)').animationDuration,old:getComputedStyle(root,'::view-transition-old(root)').animationName,rays:getComputedStyle(root,'::view-transition-new(theme-switch-rays)').animationName}})
+    assert.ok(Math.abs(geometry.x-geometry.cx)<1&&Math.abs(geometry.y-geometry.cy)<1);assert.ok(geometry.radius>=geometry.expectedRadius);assert.equal(geometry.duration,'0.6s');assert.equal(geometry.icon,'0.6s');assert.equal(geometry.old,'none');if(next==='dark')assert.match(geometry.rays,/theme-rays-arrive/);
+   }
+   await page.waitForFunction(next=>document.documentElement.dataset.theme===next&&!document.documentElement.dataset.themeReveal,next);
+   assert.equal(await button.getAttribute('aria-pressed'),String(next==='dark'));
+  }
+  await reveal(toggle,opposite(initial));await reveal(toggle,initial);
+  await toggle.evaluate(b=>{b.click();b.click();b.click()});await page.waitForFunction(next=>document.documentElement.dataset.theme===next&&!document.documentElement.dataset.themeReveal,opposite(initial));
+  await reveal(toggle,initial);
+  const usable=page.getByRole('button',{name:'Edit note',exact:true});assert.equal(await usable.innerText(),'');assert.equal(await page.getByRole('button',{name:'Copy for AI',exact:true}).first().innerText(),'');
+  await search.fill('My private test note');await page.getByRole('button',{name:/My private test note/}).click();await page.setViewportSize({width:390,height:844});await reveal(page.locator('#detail-theme'),opposite(initial));await reveal(page.locator('#detail-theme'),initial);await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);await toggle.waitFor({state:'visible'});await toggle.focus();assert.ok(await toggle.evaluate(b=>document.activeElement===b));await toggle.press('Space');await page.waitForFunction(next=>document.documentElement.dataset.theme===next,opposite(initial));assert.equal(await themeRoot.getAttribute('data-theme-reveal'),null);await toggle.press('Space');await page.waitForFunction(next=>document.documentElement.dataset.theme===next,initial);
+  await page.emulateMedia({reducedMotion:'no-preference'});await page.evaluate(()=>Object.defineProperty(document,'startViewTransition',{value:undefined,configurable:true}));await toggle.evaluate(b=>b.click());assert.equal(await themeRoot.getAttribute('data-theme'),opposite(initial));assert.equal(await themeRoot.getAttribute('data-theme-reveal'),null);await toggle.evaluate(b=>b.click());assert.equal(await themeRoot.getAttribute('data-theme'),initial);await page.evaluate(()=>delete document.startViewTransition);
+  assert.equal(apiCalls,beforeCalls,'theme reveal must not refetch notes');console.log(engine,native?'native 600 ms circular reveal, both origins and sun rays':'fallback animation','rapid toggle and reduced motion PASS');
   assert.deepEqual(await page.evaluate(()=>window.__violations),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   identity='none';assert.equal((await page.goto(origin+base)).status(),401);assert.equal((await page.goto(origin+base+'/api')).status(),401);await page.goto(origin+'/tools');assert.doesNotMatch(await page.locator('body').innerText(),/My Notes/);
   identity='other';assert.equal((await page.goto(origin+base)).status(),403);
