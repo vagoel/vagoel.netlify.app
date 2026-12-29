@@ -72,3 +72,7 @@ Scroll or swipe to run. `←` `→` / `Space` jump between levels, `Home`/`End` 
 ## Owner-only portfolio analytics
 
 The private dashboard is served at `https://www.vagoel.com/analytics`, without redirecting after the existing owner sign-in. Public résumé-only Cloudflare measurements, setup and verification are documented in [docs/portfolio-analytics.md](docs/portfolio-analytics.md). No DNS move, database or additional hosting service is required.
+
+### My Notes (private)
+
+The owner-only Notes tool uses a portable Markdown/JSON model and replaceable storage adapter. See [My Notes architecture and deployment guide](apps/notes/README.md). Local tests use synthetic fixtures; production storage must be configured separately.
