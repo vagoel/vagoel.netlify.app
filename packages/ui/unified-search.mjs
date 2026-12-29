@@ -5,10 +5,11 @@ export const UNIFIED_SEARCH_CSS=String.raw`
 .unified-search .search{min-height:52px;padding:4px 12px;max-width:100%;gap:7px}
 .unified-search .search input{flex:1 1 80px;min-width:48px;padding:7px 0;font-size:15px}
 .unified-search .search:focus-within{background:var(--hover)}
-.unified-search .search input:focus-visible{outline:0}
-.unified-search .search:has(input:focus-visible){outline:none}.unified-search[data-keyboard=true] .search:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.unified-search .search input:focus-visible{outline:none;background:transparent!important}
+.unified-search .search:has(input:focus-visible){outline:none}.unified-search[data-keyboard=true] .search:focus-within{background:var(--keyboard-focus-surface)}
 .search-chips{display:flex;gap:4px;align-items:center;min-width:0;flex:0 1 auto;max-width:45%}
 .search-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;min-height:36px;min-width:0;white-space:nowrap;background:color-mix(in srgb,var(--focus) 12%,var(--surface));color:var(--ink);font-size:12px;font-weight:600;border-radius:8px}
+.search-chip:focus-visible{background:var(--keyboard-focus-surface)}
 .search-chip:hover:not(:disabled){background:color-mix(in srgb,var(--focus) 20%,var(--surface))}
 .search-chip-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100px}
 .search-chip-x{flex:none;font-size:15px;line-height:1;color:var(--secondary)}

@@ -31,7 +31,7 @@ export const CSS=PRIVATE_CSS+CARD_CSS+String.raw`
 .sidebar-top{min-width:0;flex:none}
 .search{min-height:44px;background:var(--surface);border-radius:var(--radius);display:flex;align-items:center;padding:4px 9px;gap:7px;color:var(--secondary)}
 .search:focus-within{background:var(--hover)}
-.search:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+
 .search input{flex:1;min-width:0;outline:none;background:transparent;padding:7px 0;border:0}
 .search input:focus{outline:none}
 .search input::-webkit-search-cancel-button{display:none}
@@ -49,8 +49,8 @@ export const CSS=PRIVATE_CSS+CARD_CSS+String.raw`
 .list-controls button{min-height:34px;font-size:13px}
 .note-list{display:grid;gap:4px;min-width:0}
 .note-row{display:flex;align-items:center;gap:6px;min-width:0;border-radius:var(--radius)}
-.note-row+.note-row{border-top:1px solid transparent}
-.note-row[data-selected=true]{background:var(--hover);border-color:transparent}
+
+
 .note-row button{display:block;text-align:left;min-width:0;width:100%;padding:13px 12px;position:relative;color:var(--ink);border-radius:var(--radius);min-height:100px;overflow:hidden}
 .note-row button:hover{background:var(--hover)}
 .note-row button strong{display:block;font-size:15px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
@@ -104,7 +104,7 @@ h3{font-size:17px;font-weight:650;margin:0 0 10px}
 .editor label{font-size:13px;font-weight:650;color:var(--secondary)}
 input,textarea{font:inherit;color:var(--ink);background:var(--surface);border:0;border-radius:var(--radius);padding:11px 13px;min-width:0;max-width:100%}
 input:focus,textarea:focus{background:var(--hover)}
-input:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+input:focus-visible,textarea:focus-visible{outline:none;background:var(--keyboard-focus-surface)}
 input::placeholder,textarea::placeholder{color:var(--secondary)}
 textarea{resize:vertical;line-height:1.55;width:100%}
 .editor #note-body{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;min-height:240px}
@@ -196,7 +196,7 @@ body:not(.note-open) .notes-header .brand h1{display:none}.gallery-searchbar{dis
 .gallery-message:empty{display:none}.gallery-message{padding-top:8px;min-height:24px}
 .note-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--card-gap);align-items:stretch}
 .note-row{display:flex;flex-direction:column;align-items:stretch;gap:0;border-radius:var(--card-radius);min-height:206px;border:1px solid var(--card-edge)}
-.note-row+.note-row{border-top:1px solid var(--card-edge)}.note-row[data-selected=true]{background:var(--card-surface);border-color:var(--card-edge)}.note-row:hover[data-selected=true]{background:var(--card-hover);border-color:color-mix(in srgb,var(--card-accent) 35%,var(--card-edge))}
+
 .note-row>.note-card-top{display:flex;justify-content:space-between;align-items:center;padding:12px 14px 0;gap:6px;min-height:52px}
 .note-card-top .card-glyph{width:28px;height:28px}.note-card-actions{display:flex;align-items:center;gap:2px}
 .note-row .note-card-actions button{display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;color:var(--secondary);background:transparent}
@@ -210,7 +210,7 @@ body:not(.note-open) .notes-header .brand h1{display:none}.gallery-searchbar{dis
 .note-row .card-footer{display:flex;align-items:center;justify-content:space-between;color:var(--secondary);font-size:12px;gap:8px;margin-top:4px}
 .note-row .card-footer time{white-space:nowrap}.note-row .card-footer span{white-space:nowrap}
 .note-row input[type=checkbox]{margin:0;flex:none}.note-row:has(input:checked){border-color:var(--card-accent)}
-.note-row:focus-within{border-color:color-mix(in srgb,var(--card-accent) 40%,var(--card-edge))}
+
 .note-list>.muted,.note-list>button{grid-column:1/-1}.skeleton{height:206px;border-radius:var(--card-radius)}
 .detail{padding:12px 0 36px;min-height:0}.detail-toolbar{justify-content:space-between}.detail-toolbar .detail-actions{margin-left:auto}.mobile-back{display:inline-flex;color:var(--secondary);font-weight:600;min-height:44px}
 @media(max-width:980px){.note-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
