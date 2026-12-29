@@ -72,7 +72,7 @@ function fixture(days,empty=false){
    await page.getByText('No public tools published yet.',{exact:true}).waitFor();
    assert.equal(await page.locator('[data-tool]').count(),0);
    assert.equal(await page.getByRole('link',{name:'Owner sign-in'}).getAttribute('href'),'/tools/sign-in');
-   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk|My Notes/);
+   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk|My Notes|Tech Stack Builder/);
   }
   assert.equal((await page.goto(origin+'/tools/sign-in')).status(),401);
   auth='owner';assert.equal((await page.goto(origin+'/tools')).status(),200);
@@ -92,11 +92,14 @@ function fixture(days,empty=false){
   await page.getByRole('button',{name:'Public',exact:true}).click();
   assert.equal(await page.locator('[data-tool]:visible').count(),0);
   await page.getByRole('button',{name:'Private',exact:true}).click();
-  assert.equal(await page.locator('[data-tool]:visible').count(),3);
-  for(const width of [1440,768,390,320]){
+  assert.equal(await page.locator('[data-tool]:visible').count(),4);
+  for(const width of [1440,1024,768,760,390,320]){
    await page.setViewportSize({width,height:900});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Tools '+width);
+   assert.equal(await page.locator('.tool-list').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>760?2:1);
   }
+  await page.setViewportSize({width:1440,height:900});const secondCard=page.locator('[data-tool]').nth(1),beforeCard=await secondCard.boundingBox();await page.locator('[data-tool]').first().hover();await page.waitForTimeout(200);assert.deepEqual(await secondCard.boundingBox(),beforeCard,'hover shifted adjacent card');
+  const native=await page.evaluate(()=>typeof document.startViewTransition==='function');await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#theme').click();if(native){await page.waitForFunction(()=>document.documentElement.dataset.themeReveal==='active');assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement,'::view-transition-new(root)').animationDuration),'0.6s')};await page.waitForFunction(()=>document.documentElement.dataset.theme==='light'&&!document.documentElement.dataset.themeReveal);await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#theme').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
   await page.locator('#theme').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   await page.getByRole('link',{name:'Analytics',exact:true}).click();
   await page.locator('#content[aria-busy=false]').waitFor();
