@@ -10,4 +10,4 @@ The portfolio and Dubai dashboard are unchanged. Owner login preserves the canon
 
 ## Verification
 
-Run `node --test netlify/lib/*.test.mjs` and `npm run build`. The tests cover both desks, authentication, paths, host restrictions, ranges, methods, upstream errors and credential isolation.
+Run `npm test` and `npm run build`. The tests cover both desks, authentication, paths, host restrictions, ranges, methods, upstream errors and credential isolation.

@@ -8,5 +8,5 @@ const prerender = (): Plugin => ({
 
 export default defineConfig({
   plugins: [prerender()],
-  build: { target: 'es2022', chunkSizeWarningLimit: 800 },
+  build: { outDir: '../../dist', emptyOutDir: true, target: 'es2022', chunkSizeWarningLimit: 800 },
 });

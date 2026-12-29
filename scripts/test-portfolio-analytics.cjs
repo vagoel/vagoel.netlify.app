@@ -15,7 +15,8 @@ function fixture(days,empty=false){
  return {schema:1,days,start,end,totals:{visits:empty?0:111,pageviews:empty?0:173},trend:points,countries:empty?[]:[{label:'United Arab Emirates',visits:67,pageviews:90}],paths:empty?[]:[{label:'/',visits:111,pageviews:173}],referrers:empty?[]:[{label:'Direct / unknown',visits:34,pageviews:66}],devices:empty?[]:[{label:'desktop',visits:78,pageviews:119}],vitals:empty?null:{lcp:{good:90,total:100},inp:{good:30,total:40},cls:null}};
 }
 (async()=>{
- const {gateway}=await import(pathToFileURL(path.join(root,'netlify/lib/portfolio-analytics.mjs')).href);
+ const {gateway}=await import(pathToFileURL(path.join(root,'apps/analytics/gateway.mjs')).href);
+ const {gateway:toolsGateway}=await import(pathToFileURL(path.join(root,'apps/tools/gateway.mjs')).href);
  const browser=await playwright[engine].launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
  const errors=[],external=[],beacons=[],apiCalls=[];let auth='owner',mode='data',release;
  page.on('pageerror',e=>errors.push(e.message));
@@ -24,6 +25,10 @@ function fixture(days,empty=false){
   const url=new URL(route.request().url());
   if(url.origin==='https://static.cloudflareinsights.com'&&url.pathname==='/beacon.min.js'){beacons.push(url.href);return route.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:'globalThis.__fixtureBeaconLoaded = true;'})}
   if(url.origin!==origin){external.push(url.href);return route.abort()}
+  if(url.pathname==='/tools'||url.pathname.startsWith('/tools/')){
+   const response=await toolsGateway(new Request(url.href),{user:auth==='none'?null:{email:auth==='owner'?owner:'other@example.test'},ownerEmail:owner,signIn:()=>new Response('Sign in',{status:401,headers:{'x-nf-sign-in':'/tools'}})});
+   return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+  }
   if(url.pathname==='/analytics'||url.pathname.startsWith('/analytics/')){
    const response=await gateway(new Request(url.href),{user:auth==='none'?null:{email:auth==='owner'?owner:'other@example.test'},ownerEmail:owner,
     signIn:()=>new Response('Sign in',{status:401,headers:{'x-nf-sign-in':'/analytics'}}),
@@ -61,9 +66,45 @@ function fixture(days,empty=false){
   auth='none';const denied=await page.goto(origin+'/analytics');assert.equal(denied.status(),401);
   const deniedApi=await page.goto(origin+'/analytics/api?days=7');assert.equal(deniedApi.status(),401);
   auth='other';assert.equal((await page.goto(origin+'/analytics')).status(),403);
+  // The public catalog never contains private tool names, links or keywords.
+  for(const identity of ['other','none']){
+   auth=identity;assert.equal((await page.goto(origin+'/tools')).status(),200);
+   await page.getByText('No public tools published yet.',{exact:true}).waitFor();
+   assert.equal(await page.locator('[data-tool]').count(),0);
+   assert.equal(await page.getByRole('link',{name:'Owner sign-in'}).getAttribute('href'),'/tools/sign-in');
+   assert.doesNotMatch(await page.locator('body').innerText(),/Dubai Research Desk|Abu Dhabi Research Desk/);
+  }
+  assert.equal((await page.goto(origin+'/tools/sign-in')).status(),401);
+  auth='owner';assert.equal((await page.goto(origin+'/tools')).status(),200);
+  await page.getByRole('heading',{name:'Tools',exact:true}).waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  assert.equal(await page.getByRole('link',{name:/Dubai Research Desk/}).getAttribute('href'),'/dubai/realEstate/txns');
+  assert.equal(await page.getByRole('link',{name:/Abu Dhabi Research Desk/}).getAttribute('href'),'/abudhabi/realEstate/txns');
+  await page.locator('#tool-search').fill('adrec');
+  assert.equal(await page.locator('[data-tool]:visible').count(),1);
+  assert.match(await page.locator('[data-tool]:visible').innerText(),/Abu Dhabi Research Desk/);
+  await page.locator('#tool-search').fill('real estate');
+  assert.equal(await page.locator('[data-tool]:visible').count(),2);
+  await page.locator('#tool-search').fill('not a tool');
+  assert.equal(await page.locator('[data-tool]:visible').count(),0);
+  assert.match(await page.locator('#empty').innerText(),/No matching tools/);
+  await page.locator('#clear-search').click();
+  await page.getByRole('button',{name:'Public',exact:true}).click();
+  assert.equal(await page.locator('[data-tool]:visible').count(),0);
+  await page.getByRole('button',{name:'Private',exact:true}).click();
+  assert.equal(await page.locator('[data-tool]:visible').count(),2);
+  for(const width of [1440,768,390,320]){
+   await page.setViewportSize({width,height:900});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Tools '+width);
+  }
+  await page.locator('#theme').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  await page.getByRole('link',{name:'Analytics',exact:true}).click();
+  await page.locator('#content[aria-busy=false]').waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  assert.deepEqual(await page.evaluate(()=>window.__violations),[]);
   // Existing 3D route still boots/falls back legitimately under the public CSP.
   await page.setViewportSize({width:1440,height:900});await page.goto(origin+'/?view=3d');await page.waitForFunction(()=>document.documentElement.classList.contains('is-3d')||document.documentElement.classList.contains('is-classic'),null,{timeout:60000});await page.waitForTimeout(1000);assert.deepEqual(await page.evaluate(()=>window.__violations),[]);
   assert.equal(beacons.length,priorBeacon+1,'public document only');assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
-  console.log(engine,'public-only beacon, privacy/CSP, authenticated exact route + API, real-data fixture, 4 widths, theme, refresh/error/empty/stale request, 3D route PASS');
+  console.log(engine,'public-only beacon, privacy/CSP, authenticated exact route + API, real-data fixture, 4 widths, theme, refresh/error/empty/stale request, mixed-visibility searchable Tools catalog, shared theme, 3D route PASS');
  }finally{if(release)release();await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -1,18 +1,14 @@
 // Owner-only portfolio analytics. No browser-supplied GraphQL, account/site
 // identifiers, arbitrary filters, cross-origin requests, or public cache.
-import {HTML,CSS,JS} from './portfolio-analytics-page.mjs';
+import {HTML,CSS,JS} from './page.mjs';
+import {PRIVATE_SECURITY as SECURITY,privatePlain as plain,ownerDenial} from '../../packages/auth/owner.mjs';
 export const BASE='/analytics';
 export const ORIGIN='https://www.vagoel.com';
 export const ENDPOINT='https://api.cloudflare.com/client/v4/graphql';
 const DAYS=new Set([1,7,30]);
 const PUBLIC_PATHS=new Set(['/','/index.html']);
 const ASSETS=new Map([[BASE, [HTML,'text/html; charset=utf-8']],[BASE+'/',[HTML,'text/html; charset=utf-8']],[BASE+'/app.css',[CSS,'text/css; charset=utf-8']],[BASE+'/app.js',[JS,'text/javascript; charset=utf-8']]]);
-export const SECURITY={
- 'Cache-Control':'private, no-store','Netlify-CDN-Cache-Control':'no-store','CDN-Cache-Control':'no-store',
- 'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; base-uri 'none'",
- 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow'
-};
-const plain=(message,status,extra={})=>new Response(message,{status,headers:{...SECURITY,'Content-Type':'text/plain; charset=utf-8',...extra}});
+export {PRIVATE_SECURITY as SECURITY} from '../../packages/auth/owner.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...SECURITY,'Content-Type':'application/json; charset=utf-8'}});
 class NotConfigured extends Error {}
 export async function gateway(request,{user,ownerEmail,signIn,readAnalytics:read}){
@@ -20,16 +16,8 @@ export async function gateway(request,{user,ownerEmail,signIn,readAnalytics:read
  if(url.origin!==ORIGIN||(!asset&&!api))return plain('Not found',404);
  if(!(api?request.method==='GET':['GET','HEAD'].includes(request.method)))return plain('Method not allowed',405,{Allow:api?'GET':'GET, HEAD'});
  if((asset&&url.search)||url.username||url.password)return plain('Not found',404);
- if(typeof ownerEmail!=='string'||!ownerEmail.trim())return plain('Dashboard not configured',503);
- if(!user){
-  if(asset?.[0]===HTML&&request.method==='GET'){
-   const login=await signIn(),headers=new Headers(login.headers);
-   for(const [name,value] of Object.entries(SECURITY))headers.set(name,value);
-   return new Response(login.body,{status:login.status,headers});
-  }
-  return plain('Authentication required',401);
- }
- if(typeof user.email!=='string'||user.email.toLowerCase()!==ownerEmail.toLowerCase())return plain('Access denied',403);
+ const denial=await ownerDenial(request,{user,ownerEmail,signIn,html:asset?.[0]===HTML});
+ if(denial)return denial;
  if(asset)return new Response(request.method==='HEAD'?null:asset[0],{headers:{...SECURITY,'Content-Type':asset[1]}});
  const parameters=[...url.searchParams];
  if(parameters.length>1||(parameters.length===1&&(parameters[0][0]!=='days'||!['1','7','30'].includes(parameters[0][1]))))return plain('Invalid date range',400);
