@@ -11,7 +11,7 @@ const sql=()=>{const db=new DatabaseSync(':memory:');db.exec(readFileSync(new UR
 const sample=()=>({...freshTech(['cat-frontend','cat-ui']),name:'React',purpose:'Component-based UI',version:'19.x',useWhen:'Interactive interface',avoidWhen:'Tiny static site',experience:'Use tested primitives.',licenseCost:'Check license and hosting terms',tags:['UI','Frontend'],links:[{label:'Docs',url:'https://react.dev/'}]});
 const put=(w,collection,record)=>({action:'put',collection,record,expectedRevision:w.revision});
 for(const [name,create] of [['memory',()=>({repo:new MemoryStackRepository()})],['SQLite',sql]]){
- test(name+' contract: editable registry, multi-role selection, snapshots, CAS, migration, archive and lossless portable backup',async()=>{
+ test(name+' contract: editable registry, multi-role selection, snapshots, CAS, migration, archive, confirmed deletion and lossless portable backup',async()=>{
   const {db,repo}=create();try{const service=new StackService(repo);let w=await service.get();assert.equal(w.revision,0);assert.equal(w.technologies.length,0);
   const c={...freshCategory(99),name:'Data grids',description:'Tabular data'};w=await service.apply(put(w,'categories',c));assert.equal(w.revision,1);
   const tech=sample();w=await service.apply(put(w,'technologies',tech));const t=w.technologies[0];assert.deepEqual(t.categoryIds,['cat-frontend','cat-ui']);
@@ -30,6 +30,16 @@ for(const [name,create] of [['memory',()=>({repo:new MemoryStackRepository()})],
   await assert.rejects(()=>service.apply(put(w,'technologies',{...sample(),name:'Missing category',categoryIds:['cat-missing']})),e=>e.status===400);
   await assert.rejects(()=>service.apply(put(w,'technologies',{...sample(),name:'react'})),e=>e.status===400);
   const reordered=[...w.categories].reverse().map(x=>x.id);w=await service.apply({action:'reorder',expectedRevision:w.revision,ids:reordered});assert.equal(w.categories.find(c=>c.id===reordered[0]).order,0);
+  const deletion={action:'delete',collection:'technologies',id:t.id,expectedRevision:w.revision,confirmed:true};
+  await assert.rejects(()=>service.apply({...deletion,confirmed:false}),e=>e.status===400);
+  await assert.rejects(()=>service.apply({...deletion,expectedRevision:w.revision-1}),e=>e.status===409);
+  await assert.rejects(()=>service.apply({...deletion,collection:'categories',id:c.id}),e=>e.status===400);
+  const preserved=structuredClone(w.blueprints);w=await service.apply(deletion);assert.equal(w.technologies.length,0);assert.deepEqual(w.blueprints,preserved);assert.equal(blueprintMarkdown(w.blueprints[0]),before);
+  const detachedBackup=exportWorkspace(w);assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(detachedBackup))),w);
+  const detachedService=new StackService(new MemoryStackRepository());const importedDetached=await detachedService.apply({action:'import',expectedRevision:0,backup:detachedBackup});assert.equal(importedDetached.technologies.length,0);assert.deepEqual(importedDetached.blueprints,preserved);
+  await assert.rejects(()=>service.apply({...deletion,expectedRevision:w.revision}),e=>e.status===404);
+  w=await service.apply({action:'delete',collection:'blueprints',id:copy.id,confirmed:true,expectedRevision:w.revision});assert.equal(w.blueprints.length,1);assert.deepEqual(w.blueprints[0],preserved[0]);
+
   }finally{db?.close()}
  });
 }
@@ -44,6 +54,8 @@ test('owner-only exact routes, assets, CSP, strict CSRF and methods, stored data
  }
  const w=await (await gateway(request('/api'),ctx)).json();assert.equal(w.schema,1);
  assert.equal((await gateway(request('/api','POST',put(w,'technologies',sample()),origin,'https://evil.test'),ctx)).status,403);
+ const deniedDelete={action:'delete',collection:'technologies',id:sample().id,confirmed:true,expectedRevision:w.revision};assert.equal((await gateway(request('/api','POST',deniedDelete),{...ctx,user:null})).status,401);assert.equal((await gateway(request('/api','POST',deniedDelete),{...ctx,user:{email:'other@example.test'}})).status,403);assert.equal((await gateway(request('/api','POST',deniedDelete,origin,'https://evil.test'),ctx)).status,403);
+
  assert.equal((await gateway(request('/api','POST',put(w,'technologies',sample()),'https://preview.netlify.app'),ctx)).status,404);
  assert.equal((await gateway(request('/api','PUT',put(w,'technologies',sample())),ctx)).status,405);
  assert.equal((await gateway(request('/api','POST',{...put(w,'technologies',sample()),expectedRevision:99}),ctx)).status,409);

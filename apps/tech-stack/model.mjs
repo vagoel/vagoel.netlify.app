@@ -42,9 +42,10 @@ export function validateWorkspace(raw){
  if(!raw||raw.schema!==SCHEMA||!Number.isSafeInteger(raw.revision)||raw.revision<0)throw new StackError('Unsupported workspace format');
  const categories=array(raw.categories,100,'classifications').map(category),technologies=array(raw.technologies,2500,'technologies').map(technology),blueprints=array(raw.blueprints,1000,'blueprints').map(blueprint);
  for(const [name,items] of [['classification',categories],['technology',technologies],['blueprint',blueprints]])unique(items.map(x=>x.id),name+' IDs');
- const cats=new Set(categories.map(c=>c.id)),techs=new Set(technologies.map(t=>t.id));
+ const cats=new Set(categories.map(c=>c.id));
  for(const t of technologies)for(const c of t.categoryIds)if(!cats.has(c))throw new StackError('Technology refers to a missing classification');
- for(const b of blueprints)for(const g of b.groups){if(!cats.has(g.categoryId))throw new StackError('Blueprint refers to a missing classification');for(const e of g.entries)if(!techs.has(e.snapshot.technologyId))throw new StackError('Blueprint refers to a missing technology')}
+ // Selections contain independent snapshots. A deleted registry record must not invalidate or mutate a saved blueprint.
+ for(const b of blueprints)for(const g of b.groups)if(!cats.has(g.categoryId))throw new StackError('Blueprint refers to a missing classification');
  for(const [list,key] of [[categories,'name'],[technologies,'name']])unique(list.filter(x=>!x.archived).map(x=>x[key].trim().toLocaleLowerCase()),'active '+key);
  const result={schema:SCHEMA,revision:raw.revision,categories,technologies,blueprints};
  if(new TextEncoder().encode(JSON.stringify(result)).length>MAX_WORKSPACE)throw new StackError('Workspace storage limit reached. Export a backup before migrating.',413);
@@ -73,6 +74,9 @@ export function applyCommand(current,command){
  }else if(command.action==='archive'){
   if(!['categories','technologies','blueprints'].includes(command.collection))throw new StackError('Invalid collection');
   const found=next[command.collection].find(x=>x.id===command.id);if(!found)throw new StackError('Not found',404);found.archived=bool(command.archived);found.updatedAt=timestamp;
+ }else if(command.action==='delete'){
+  if(!['technologies','blueprints'].includes(command.collection)||command.confirmed!==true||!idOk(command.id))throw new StackError('Explicit deletion confirmation is required');
+  const list=next[command.collection],index=list.findIndex(x=>x.id===command.id);if(index<0)throw new StackError('Not found',404);list.splice(index,1);
  }else if(command.action==='reorder'){
   const list=unique(array(command.ids,100,'classification order').map(ident),'classification order');
   if(list.length!==next.categories.length||list.some(id=>!next.categories.some(c=>c.id===id)))throw new StackError('Classification order must include each classification');
