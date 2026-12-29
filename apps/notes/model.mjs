@@ -4,6 +4,17 @@ export const isId=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9
 export class NoteError extends Error {constructor(message,status=400){super(message);this.status=status}}
 function str(value,max,label,required=false){if(typeof value!=='string'||value.length>max||required&&!value.trim())throw new NoteError('Invalid '+label);return required?value.trim():value}
 export function allowedUrl(value){try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password}catch{return false}}
+// Markdown link insertions are explicit editor actions, not automatic rewrites.
+export function insertReferenceLink(body,start,end,label,url){
+ if(!allowedUrl(url))throw new NoteError('Enter a valid HTTP or HTTPS reference URL.');
+ const text=(body.slice(start,end)||label.trim()||url).replace(/[\r\n]+/g,' ').replace(/[\\\[\]]/g,'\\$&');
+ const destination=new URL(url).href.replace(/[<>]/g,c=>c==='<'?'%3C':'%3E');
+ const prefix=start===end&&start===body.length&&body&&!body.endsWith('\n')?'\n\n':'';
+ const link=prefix+'['+text+'](<'+destination+'>)';
+ const value=body.slice(0,start)+link+body.slice(end);
+ if(value.length>MAX_BODY)throw new NoteError('Note is too long to insert this reference.');
+ return {value,caret:start+link.length};
+}
 export function validateInput(input){
  if(!input||typeof input!=='object'||Array.isArray(input))throw new NoteError('Invalid note');
  const title=str(input.title,180,'title',true),description=str(input.description??'',500,'description'),content=str(input.content??'',MAX_BODY,'content');
