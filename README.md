@@ -15,13 +15,15 @@ npm run preview    # serve dist/
 
 ## Platform architecture
 
-One private GitHub repository, three top-level sections, and independent npm workspaces.
+One GitHub repository, three top-level sections, and independent npm workspaces. Private tool data remains outside Git.
 
 | Route | Source | Delivery |
 | --- | --- | --- |
 | `/` | `apps/portfolio/` | Public Vite build, root `dist/` |
 | `/analytics` | `apps/analytics/` | Owner-only Edge gateway and assets |
 | `/tools` | `apps/tools/` | Searchable public/private catalog, private results only for the owner |
+| `/tools/notes` | `apps/notes/` | Owner-only Markdown notes |
+| `/tools/tech-stack` | `apps/tech-stack/` | Owner-only registry and project blueprints |
 
 The established Dubai and Abu Dhabi transaction URLs remain unchanged and retain their independent delivery pipelines; After owner sign-in, Tools links directly to both. No reading-list route or data collector is deployed.
 
@@ -76,3 +78,7 @@ The private dashboard is served at `https://www.vagoel.com/analytics`, without r
 ### My Notes (private)
 
 The owner-only Notes tool uses a portable Markdown/JSON model and replaceable storage adapter. See [My Notes architecture and deployment guide](apps/notes/README.md). Local tests use synthetic fixtures; production storage must be configured separately.
+
+### Tech Stack Builder (private)
+
+See [Tech Stack Builder architecture and deployment guide](apps/tech-stack/README.md) for the portable registry, reusable project blueprints, Markdown/JSON exports and storage setup.

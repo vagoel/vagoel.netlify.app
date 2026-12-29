@@ -1,3 +1,4 @@
+import {createD1Query} from '../../packages/storage/d1-http.mjs';
 import {NoteError} from './model.mjs';
 const cols='id,title,description,content,tags,links,pinned,created_at,updated_at,version,deleted_at';
 function decode(r){return r?{id:r.id,title:r.title,description:r.description,content:r.content,tags:JSON.parse(r.tags),links:JSON.parse(r.links),pinned:r.pinned===1,createdAt:r.created_at,updatedAt:r.updated_at,version:r.version,deletedAt:r.deleted_at}:null}
@@ -21,14 +22,4 @@ export class SqlNotesRepository {
  async replace(note,version){const v=values(note);const result=await this.query('UPDATE notes SET title=?,description=?,content=?,tags=?,links=?,pinned=?,created_at=?,updated_at=?,version=?,deleted_at=? WHERE id=? AND version=? RETURNING '+cols,[...v.slice(1),note.id,version]);if(!result.length)throw new NoteError('Note was changed elsewhere. Reload before saving.',409);return decode(result[0])}
 }
 // Only this function knows Cloudflare's REST API. No secrets ever go to clients.
-export function d1Repository({accountId,databaseId,token,fetcher=fetch}={}){
- if(!/^[a-f0-9]{32}$/i.test(accountId??'')||!/^[a-f0-9-]{36}$/i.test(databaseId??'')||!token)return null;
- const endpoint='https://api.cloudflare.com/client/v4/accounts/'+accountId+'/d1/database/'+databaseId+'/query';
- return new SqlNotesRepository(async(sql,params)=>{
-  const response=await fetcher(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),signal:AbortSignal.timeout(10000)});
-  if(!response.ok)throw new Error('Notes storage unavailable');
-  const payload=await response.json(),result=payload.result?.[0];
-  if(!payload.success||!result?.success||!Array.isArray(result.results))throw new Error('Notes storage unavailable');
-  return result.results;
- });
-}
+export function d1Repository(config={}){const query=createD1Query(config);return query?new SqlNotesRepository(query):null}

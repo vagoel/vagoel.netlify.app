@@ -11,3 +11,6 @@ dist
 # Generated private Notes browser bundle
 apps/notes/generated-client.mjs
 apps/notes/generated-search.mjs
+
+# Generated private Tech Stack Builder browser bundles
+apps/tech-stack/generated-*.mjs
