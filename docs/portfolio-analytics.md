@@ -6,7 +6,7 @@ This is an owner-only, same-origin Netlify Edge route. It does not change DNS, r
 
 ## Public tracking
 
-- Cloudflare Web Analytics was configured for the public hostname using manual setup. The public beacon identifier in `src/portfolio-analytics.ts` is designed to be visible in ordinary browser HTML. It is **not** an API credential or the separate GraphQL site tag.
+- Cloudflare Web Analytics was configured for the public hostname using manual setup. The public beacon identifier in `apps/portfolio/src/portfolio-analytics.ts` is designed to be visible in ordinary browser HTML. It is **not** an API credential or the separate GraphQL site tag.
 - The asynchronous loader runs only on the canonical public résumé (`/` and `/index.html`) and only with recognized public view settings. It does not run on analytics, research tool or arbitrary query/fragment URLs. Cloudflare's documented `spa:false` setting disables soft-navigation measurement. Existing public navigation to a different document remains unchanged.
 - The public portfolio CSP permits only the official Cloudflare beacon script origin and its reporting origin in addition to the existing same-origin assets. The private analytics CSP does not permit either.
 - The public privacy notice describes measurement and exclusions. Source: [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/about/), [manual SPA opt-out](https://developers.cloudflare.com/web-analytics/get-started/web-analytics-spa/) and [data collection](https://developers.cloudflare.com/web-analytics/data-metrics/data-origin-and-collection/).
@@ -28,7 +28,7 @@ The server uses fixed queries scoped to the configured siteTag, www.vagoel.com a
 
 ## Verification
 
-`node --test netlify/lib/*.test.mjs` checks the closed gateway, identity boundary, host/path and method allowlist, no-store, token isolation, scoped GraphQL construction, valid and malformed mock responses, missing configuration and no-data behavior. The existing Netlify build runs these and the portfolio typecheck/build.
+`npm test` checks the closed gateway, identity boundary, host/path and method allowlist, no-store, token isolation, scoped GraphQL construction, valid and malformed mock responses, missing configuration and no-data behavior. The existing Netlify build runs these and the portfolio typecheck/build.
 
 For the actual local production-built UI and public 3D/classic pages, install Playwright locally and run:
 

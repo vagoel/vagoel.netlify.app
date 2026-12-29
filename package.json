@@ -1,24 +1,21 @@
 {
-  "name": "interactive-resume-3d",
-  "private": true,
+  "name": "vagoel-platform",
   "version": "1.0.0",
-  "description": "Scroll-driven 3D interactive resume of Varun Goel",
+  "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "vite",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "dev": "npm run dev -w @vagoel/portfolio",
+    "typecheck": "npm run typecheck -w @vagoel/portfolio",
+    "build": "npm run build -w @vagoel/portfolio",
+    "preview": "npm run preview -w @vagoel/portfolio",
+    "test": "node --test netlify/lib/*.test.mjs apps/*/*.test.mjs packages/*/*.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/space-grotesk": "6.0.1",
     "@netlify/access": "0.1.1",
-    "aws4fetch": "1.0.20",
-    "three": "0.188.0"
-  },
-  "devDependencies": {
-    "@types/three": "0.188.0",
-    "typescript": "7.1.2",
-    "vite": "8.4.6"
+    "aws4fetch": "1.0.20"
   }
 }

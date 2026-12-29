@@ -1,5 +1,5 @@
 import {redirectToSignIn} from '@netlify/access';
-import {BASE, gateway, readAnalytics} from '../lib/portfolio-analytics.mjs';
+import {BASE, gateway, readAnalytics} from '../../apps/analytics/gateway.mjs';
 
 export default function handler(request, context) {
  return gateway(request, {

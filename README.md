@@ -13,9 +13,38 @@ npm run build      # typecheck + production build into dist/
 npm run preview    # serve dist/
 ```
 
+## Platform architecture
+
+One private GitHub repository, three top-level sections, and independent npm workspaces.
+
+| Route | Source | Delivery |
+| --- | --- | --- |
+| `/` | `apps/portfolio/` | Public Vite build, root `dist/` |
+| `/analytics` | `apps/analytics/` | Owner-only Edge gateway and assets |
+| `/tools` | `apps/tools/` | Owner-only application directory |
+
+The established Dubai and Abu Dhabi transaction URLs remain unchanged and retain their independent delivery pipelines; Tools links directly to both. No reading-list route or data collector is deployed.
+
+```text
+apps/
+  portfolio/    Public 3D/classic résumé, content and Vite config
+  analytics/    Private analytics page, gateway and tests
+  tools/        Private tools directory, gateway and tests
+packages/
+  auth/         Shared owner guard and private response headers
+  ui/           Shared private workspace design tokens and primitives
+netlify/
+  edge-functions/    Platform route adapters
+  lib/               Existing isolated real-estate gateways and tests
+```
+
+Run `npm test` for gateway/owner-boundary tests and `npm run build` to build the public portfolio. Netlify bundles private app modules through explicit Edge route adapters; private HTML, code, data and credentials must never enter the public `dist/` directory. Each new tool should have an isolated source folder and an explicitly allowlisted owner-only route, share the auth and design primitives, and add tests for unauthenticated access, unknown paths, writes, caching and mobile behavior. Keep mutable private data outside Git and the public build; use a dedicated appropriately scoped private storage service when necessary. No new service is provisioned by this refactor.
+
+The single existing Netlify deploy still verifies and builds this small platform as an atomic release. Larger applications may use distinct Netlify package directories and path-aware builds when justified. Do not introduce additional projects or change DNS solely to add a tool.
+
 ## Edit the content
 
-All text lives in `src/data/`:
+All portfolio text lives in `apps/portfolio/src/data/`:
 
 - `profile.ts`: name, about copy, roles, skills, side quest, honors, certifications, links.
 - `chapters.ts`: chapter order, which side the scenery sits on, path length/elevation and per-chapter colour palettes.

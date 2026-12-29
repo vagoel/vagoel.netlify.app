@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {redirectToSignIn} from '@netlify/access';
-import {BASE,ORIGIN,ENDPOINT,gateway,readAnalytics,makeQueries} from './portfolio-analytics.mjs';
-import {HTML,JS,CSS} from './portfolio-analytics-page.mjs';
+import {BASE,ORIGIN,ENDPOINT,gateway,readAnalytics,makeQueries} from './gateway.mjs';
+import {HTML,JS,CSS} from './page.mjs';
 
 const owner='owner@example.test',config={accountId:'a'.repeat(32),siteTag:'b'.repeat(32),apiToken:'fixture_private_token_only'};
 const now=new Date('2026-12-28T16:30:00Z');
