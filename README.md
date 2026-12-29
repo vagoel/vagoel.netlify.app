@@ -82,3 +82,8 @@ The owner-only Notes tool uses a portable Markdown/JSON model and replaceable st
 ### Tech Stack Builder (private)
 
 See [Tech Stack Builder architecture and deployment guide](apps/tech-stack/README.md) for the portable registry, reusable project blueprints, Markdown/JSON exports and storage setup.
+
+
+## Private tool UI standard
+
+All portfolio tools use `packages/ui/private-shell.mjs` for the shared light/dark palette, typography, spacing and transparent secondary buttons. Render `PRIVATE_THEME_BUTTON` and include `PRIVATE_CSS` and `PRIVATE_THEME_JS` exactly once; do not create app-specific theme toggles or storage keys. The shared motion runtime owns the 600 ms circular reveal, sun/moon choreography, rapid-toggle and reduced-motion fallback; preferences persist across portfolio tools. Use the shared private lock indicator where required and `private-cards.mjs` for interactive card surfaces. Use `unified-search.mjs` and `search-facets.mjs` for search-heavy libraries. The theme contract test checks every app page module so new tools must follow this convention. Validate responsive layouts, keyboard focus and both themes in the isolated browser harness before opening a PR.
