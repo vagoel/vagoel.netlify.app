@@ -58,12 +58,18 @@ export function normalizeRecord(input={},now=new Date().toISOString()){
  const id=string(input.id,100,'record ID')||crypto.randomUUID();
  if(!/^[a-zA-Z0-9_-]+$/.test(id))throw new LearningError('Invalid record ID');
  const activity=input.activity??['manual'];if(!Array.isArray(activity)||!activity.length||activity.some(a=>!ACTIVE.includes(a)))throw new LearningError('Invalid activity');
- const completeness=input.completeness??(postUrl?'complete':'unverified');if(!COMPLETENESS.includes(completeness))throw new LearningError('Invalid completeness');
+ let completeness=input.completeness??(postUrl?'complete':'unverified'),completenessNote=string(input.completenessNote,500,'completeness note');
+ // Existing collector reports descriptive evidence. Preserve it verbatim,
+ // and conservatively classify anything other than the exact enum as partial.
+ if(!COMPLETENESS.includes(completeness)){
+  const description=string(completeness,500,'completeness',true);
+  completenessNote=completenessNote||description;completeness='partial';
+ }
  if(input.reviewed!=null&&typeof input.reviewed!=='boolean')throw new LearningError('Invalid review status');
  const record={id,author:string(input.author,180,'Author',true),authorUrl:safeURL(input.authorUrl,'author URL'),title:string(input.title,300,'Title',true),
   postUrl,content:string(input.content,40000,'content'),summary:string(input.summary,8000,'summary'),tags:tags(input.tags??[]),links:links(input.links??[]),
   activity:unique(activity),reaction:string(input.reaction,80,'reaction'),publishedAt:timestamp(input.publishedAt??input.postedAge,'published date'),capturedAt:timestamp(input.capturedAt,'captured date',now),
-  reviewed:input.reviewed===true,completeness,updatedAt:timestamp(input.updatedAt,'update date',now)};
+  reviewed:input.reviewed===true,completeness,completenessNote,updatedAt:timestamp(input.updatedAt,'update date',now)};
  return {...record,canonical,fingerprint:fingerprint(record)};
 }
 export function mergeRecord(existing,incoming,now=new Date().toISOString()){
@@ -74,6 +80,7 @@ export function mergeRecord(existing,incoming,now=new Date().toISOString()){
  merged.tags=tags([...existing.tags,...incoming.tags].slice(0,30));
  merged.links=links([...existing.links,...incoming.links].slice(0,80));
  if(!existing.postUrl&&incoming.postUrl)merged.completeness=incoming.completeness;
+ if(!merged.completenessNote&&incoming.completenessNote)merged.completenessNote=incoming.completenessNote;
  merged.updatedAt=now;return normalizeRecord(merged,now);
 }
 export function publicRecord(record){
@@ -87,7 +94,7 @@ export function recordMarkdown(record){
  if(record.postUrl)md+='Original post: '+record.postUrl+'\n';
  md+='Activity: '+record.activity.join(', ')+(record.reaction?' ('+heading(record.reaction)+')':'')+'\nReview: '+(record.reviewed?'Reviewed':'For review')+'\n';
  if(record.publishedAt)md+='Published: '+heading(record.publishedAt)+'\n';
- md+='Captured: '+heading(record.capturedAt)+'\nCompleteness: '+record.completeness+'\nTags: '+record.tags.map(t=>'#'+heading(t)).join(' ')+'\n';
+ md+='Captured: '+heading(record.capturedAt)+'\nCompleteness: '+record.completeness+(record.completenessNote?' ('+heading(record.completenessNote)+')':'')+'\nTags: '+record.tags.map(t=>'#'+heading(t)).join(' ')+'\n';
  if(record.summary)md+='\n## AI summary / personal notes\n\n'+record.summary+'\n';
  if(record.content)md+='\n## Original post\n\n'+record.content+'\n';
  if(record.links.length)md+='\n## Resources\n\n'+record.links.map(l=>'- ['+esc(l.label)+']('+l.url.replace(/[()]/g,c=>c==='('?'%28':'%29')+') ('+l.source+')').join('\n')+'\n';

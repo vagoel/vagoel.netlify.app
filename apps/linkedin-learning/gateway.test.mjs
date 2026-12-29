@@ -16,6 +16,9 @@ test('canonical activity URL aliases, literal short links and validation',()=>{
  assert.equal(linkedinIdentity('https://lnkd.in/p/dExample123').canonical,'https://lnkd.in/p/dExample123');assert.throws(()=>normalizeRecord({...example,postUrl:'javascript:alert(1)'}));assert.throws(()=>normalizeRecord({...example,links:[{url:'https://a:b@example.test/'}]}));
  const r=normalizeRecord({...example,publishedAt:undefined,postedAge:'4 days',tags:['UI','ui','#UI']});assert.deepEqual(r.tags,['UI']);assert.equal(r.publishedAt,'4 days');
  assert.match(recordMarkdown(r),/Synthetic reference/);assert.match(recordMarkdown(r),/Source|Completeness/);
+ const captured=normalizeRecord({...example,completeness:'text captured; media not inspected'});
+ assert.equal(captured.completeness,'partial');assert.equal(captured.completenessNote,'text captured; media not inspected');assert.match(recordMarkdown(captured),/text captured; media not inspected/);
+ assert.throws(()=>normalizeRecord({...example,completeness:{unexpected:true}}));
 });
 for(const type of ['memory','sql'])test(type+' CRUD, persisted revision, duplicate merge, safe idempotent import',async()=>{
  const db=type==='sql'?getSql():null,repo=db?.repository??new MemoryLearningRepository(),service=new LearningService(repo);
