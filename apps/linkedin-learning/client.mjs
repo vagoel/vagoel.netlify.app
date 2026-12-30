@@ -1,8 +1,9 @@
 import {UnifiedSearch} from '../../packages/ui/unified-search.mjs';
 import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets.mjs';
 import {recordMarkdown,normalizeRecord} from './model.mjs';
+import {publicationLabel,comparePublicationDates} from './publication-date.mjs';
 const BASE='/tools/linkedin-learning',$=id=>document.getElementById(id),make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
-const records=new Map();let loading=true,saving=false,selected=null,editId=null,scope='all',reviewFilter='all',selectedTags=[],limit=60,searchResult=null,sequence=0,queryTimer,worker=null,view=innerWidth<=640?'cards':'table',lastFocus=null,ready=false,tagIndex=new TagSearchIndex([]);
+const records=new Map();let loading=true,saving=false,selected=null,editId=null,scope='all',reviewFilter='all',dateOrder='newest',selectedTags=[],limit=60,searchResult=null,sequence=0,queryTimer,worker=null,view=innerWidth<=640?'cards':'table',lastFocus=null,ready=false,tagIndex=new TagSearchIndex([]);
 const byDate=(a,b)=>b.capturedAt.localeCompare(a.capturedAt)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id);
 try{const stored=localStorage.getItem('learning-layout');if(['table','cards'].includes(stored))view=stored}catch{}
 const fmtDate=value=>{if(!value)return '';if(/^\d{4}-\d\d-\d\d(?:T.*)?$/.test(value)){const d=new Date(value);if(!Number.isNaN(+d))return new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit',timeZone:'UTC'}).format(d)}return value};
@@ -13,8 +14,13 @@ function activity(r){const el=make('div','activity');for(const a of r.activity)e
 function badge(r){const b=make('span','badge',r.reviewed?'Reviewed':'For review');b.dataset.reviewed=String(r.reviewed);return b}
 function tags(r,max=4){const el=make('div','tags');for(const t of r.tags.slice(0,max)){const b=make('button','tag','#'+t);b.type='button';b.title='Filter by '+t;b.setAttribute('aria-label','Filter by tag '+t);b.onclick=()=>toggleTag({key:tagKey(t),label:t});el.append(b)}if(r.tags.length>max)el.append(make('span','muted','+'+(r.tags.length-max)));return el}
 function visibleRecords(){return [...records.values()].filter(r=>(scope==='all'||r.activity.includes(scope))&&(reviewFilter==='all'||r.reviewed===(reviewFilter==='reviewed'))&&selectedTags.every(t=>r.tags.some(v=>tagKey(v)===t.key)))}
-function filtered(){const q=parseSearch($('learning-search').value).text,items=visibleRecords();if(!q)return items.sort(byDate);if(searchResult?.query===q){const rank=new Map(searchResult.ids.map((id,i)=>[id,i]));return items.filter(r=>rank.has(r.id)).sort((a,b)=>rank.get(a.id)-rank.get(b.id)||byDate(a,b))}
- return items.filter(r=>[r.title,r.author,r.summary,r.content,...r.tags,...r.links.flatMap(l=>[l.label,l.url])].join('\n').toLowerCase().includes(q.toLowerCase())).sort(byDate);
+function filtered(){
+ const q=parseSearch($('learning-search').value).text,items=visibleRecords(),order=(a,b)=>comparePublicationDates(a,b,dateOrder);
+ if(!q)return items.sort(order);
+ // Search identifies relevant matches; the explicit publication-date sort
+ // orders those matches, instead of silently reverting to relevance order.
+ if(searchResult?.query===q){const ids=new Set(searchResult.ids);return items.filter(r=>ids.has(r.id)).sort(order)}
+ return items.filter(r=>[r.title,r.author,r.summary,r.content,...r.tags,...r.links.flatMap(l=>[l.label,l.url])].join('\n').toLowerCase().includes(q.toLowerCase())).sort(order);
 }
 function refreshSearchIndex(){
  const counts=new Map();for(const r of records.values())for(const tag of r.tags){const key=tagKey(tag),entry=counts.get(key)??{key,label:tag,count:0};entry.count++;counts.set(key,entry)}
@@ -39,7 +45,7 @@ function openButton(r,mode){
  const b=make('button',mode==='table'?'open-row':'card-open');b.type='button';b.setAttribute('aria-label','Open learning '+r.title);b.dataset.recordId=r.id;b.onclick=()=>openRecord(r.id);
  const text=make('span','record-text'),title=make('span','record-title'),author=make('span','record-author');const q=parseSearch($('learning-search').value).text;
  highlight(title,r.title,q);highlight(author,r.author,q);text.append(title,author);
- if(r.publishedAt)text.append(make('span','record-date',fmtDate(r.publishedAt)));
+ const published=publicationLabel(r),date=make('span','record-date',published.label);date.title=published.title;text.append(date);
  b.append(avatar(r),text);return b;
 }
 function row(r){const tr=make('tr');tr.dataset.current=String(selected===r.id);const first=make('td');first.append(openButton(r,'table'));const a=make('td');a.append(activity(r));const t=make('td','tags-cell');t.append(tags(r));const l=make('td','links-cell',String(r.links.length));const s=make('td');s.append(badge(r));tr.append(first,a,t,l,s);return tr}
@@ -59,7 +65,7 @@ function render(){
 function setView(next){view=next;try{localStorage.setItem('learning-layout',next)}catch{}render()}
 $('table-view').onclick=()=>setView('table');$('card-view').onclick=()=>setView('cards');
 $('scope').onclick=e=>{const button=e.target.closest('[data-scope]');if(!button)return;scope=button.dataset.scope;for(const b of $('scope').children)b.setAttribute('aria-pressed',String(b===button));limit=60;render()};
-$('review-filter').onchange=e=>{reviewFilter=e.target.value;limit=60;render()};$('show-more').onclick=()=>{limit+=60;render()};
+$('review-filter').onchange=e=>{reviewFilter=e.target.value;limit=60;render()};$('publication-sort').onchange=e=>{dateOrder=e.target.value==='oldest'?'oldest':'newest';limit=60;render()};$('show-more').onclick=()=>{limit+=60;render()};
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('dialog[open]')){e.preventDefault();$('learning-search').focus()}if(e.key==='Escape'&&!unified.open&&!document.querySelector('dialog[open]')&&selected)closeReader()});
 const api=async(command,after='')=>{
  const response=await fetch(BASE+'/api'+(!command&&after?'?after='+encodeURIComponent(after):''),command?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)}:{});
@@ -84,7 +90,7 @@ function renderReader(){
  if(r.content)body.append(section('Original post',r.content));
  if(r.tags.length){const s=section('Tags');s.append(tags(r,30));body.append(s)}
  if(r.postUrl||r.links.length){const s=section('Source links');if(r.postUrl)s.append(safeAnchor('Open original post',r.postUrl,'post'));for(const l of r.links)s.append(safeAnchor(l.label,l.url,l.source==='comment'?'Comment':l.source==='post'?'Post':'Manual'));body.append(s)}
- const note=section('Provenance',[(r.publishedAt?'Published: '+fmtDate(r.publishedAt):''),'Captured: '+fmtDate(r.capturedAt),'Source completeness: '+r.completeness,r.completenessNote||'',!r.postUrl?'Original permalink not verified.':''].filter(Boolean).join('\n'));body.append(note);
+ const note=section('Provenance',['Published: '+publicationLabel(r).label+(r.publishedAt&&!r.publishedAt.match(/^\d{4}-\d{2}-\d{2}/)&&publicationLabel(r).label==='Date unknown'?' (source: '+r.publishedAt+')':''),'Captured: '+fmtDate(r.capturedAt),'Source completeness: '+r.completeness,r.completenessNote||'',!r.postUrl?'Original permalink not verified.':''].filter(Boolean).join('\n'));body.append(note);
  $('mark-reviewed').textContent=r.reviewed?'↶ Mark for review':'✓ Mark reviewed';$('reader-status').textContent='';
 }
 $('mark-reviewed').onclick=async()=>{const r=records.get(selected);if(!r||saving)return;await mutate({action:'review',id:r.id,revision:r.revision,reviewed:!r.reviewed},$('reader-status'),renderReader)};
