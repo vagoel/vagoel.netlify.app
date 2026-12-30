@@ -24,8 +24,9 @@ One GitHub repository, three top-level sections, and independent npm workspaces.
 | `/tools` | `apps/tools/` | Searchable public/private catalog, private results only for the owner |
 | `/tools/notes` | `apps/notes/` | Owner-only Markdown notes |
 | `/tools/tech-stack` | `apps/tech-stack/` | Owner-only registry and project blueprints |
+| `/tools/linkedin-learning` | `apps/linkedin-learning/` | Owner-only learning library, manual CRUD and portable import |
 
-The established Dubai and Abu Dhabi transaction URLs remain unchanged and retain their independent delivery pipelines; After owner sign-in, Tools links directly to both. No reading-list route or data collector is deployed.
+The established Dubai and Abu Dhabi transaction URLs remain unchanged and retain their independent delivery pipelines; After owner sign-in, Tools links directly to both. The learning library accepts owner-supplied content only; it does not connect to LinkedIn or run a data collector.
 
 ```text
 apps/
@@ -83,6 +84,10 @@ The owner-only Notes tool uses a portable Markdown/JSON model and replaceable st
 
 See [Tech Stack Builder architecture and deployment guide](apps/tech-stack/README.md) for the portable registry, reusable project blueprints, Markdown/JSON exports and storage setup.
 
+
+### LinkedIn Learning (private)
+
+See [LinkedIn Learning architecture and deployment guide](apps/linkedin-learning/README.md) for its independently versioned record storage, manual CRUD, source-aware JSON imports, review status, local fuzzy search and portable exports. No personal posts or credentials belong in Git. Production storage requires a separate owner-approved D1 configuration.
 
 ## Private tool UI standard
 
