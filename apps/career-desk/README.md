@@ -20,12 +20,6 @@ fictional. No Gmail, Apollo, paid AI API, applicant portal login, or auto-send.
   D1 is one adapter; in-memory and SQLite contracts support testing and
   migration. Resume variants are stored as candidate-approved text, not raw
   uploaded documents. Optional portable JSON export of the workspace is private. Import a candidate profile as {schema:1,type:'career-desk-profile',profile:{...}} or from a workspace export. Profile replacement requires explicit confirmation; imported claims reset to unverified for candidate review.
-- V1 Dot-assisted search is **not a web app model endpoint**. The website
-  generates a structured task and accepts an explicitly reviewed result import.
-  On-demand search, scheduled discovery and candidate-specific data ingestion
-  require a separately authorized Dot schedule/access. No automatic API invocation
-  happens when selecting a discovery mode. The stored schedule is a preference,
-  not a promise that a scheduled run is active.
 - Orchestration: independent public web, permitted ATS feeds, direct company
   career pages -> source verification and canonical dedup -> requirement-level
   evidence match -> shortlist (5–10 maximum, fewer if weak) -> human selection ->
@@ -45,3 +39,8 @@ fictional. No Gmail, Apollo, paid AI API, applicant portal login, or auto-send.
 
 `npm ci && npm test && npm run build`. All data in tests is synthetic.
 For multi-engine regression, run `CAREER_BROWSER=chromium node scripts/test-career-desk-browser.cjs` (also firefox and webkit, with Playwright installed or PLAYWRIGHT_PACKAGE set). Run `CAREER_BROWSER=chromium node scripts/test-career-desk-auth.cjs` (also firefox and webkit) to exercise login, invitation, wrong-email denial and sign-out against a synthetic Identity provider. Both harnesses intercept every request and do not access production. Real authenticated two-account sign-in and D1 schema activation must be verified after the owner's separate approval.
+
+## Discovery-first workflow (V1.1)
+- First-time onboarding accepts **any one** of LinkedIn URL, professional summary, or a CV. CV files are extracted locally from PDF, DOCX or TXT/Markdown with strict size/text caps; raw files remain on the user's device. PDF.js is lazy-loaded behind the same private ACL. Scanned/unreadable PDFs fall back to paste. Role-track suggestions use the supplied CV and summary, not invented experience. Link-only or ambiguous intake queues profile analysis; if the public profile is inaccessible, it asks for additional information rather than guessing. Returning profiles with saved search preferences bypass onboarding.
+- Selecting Find opportunities writes a durable private discovery request. The owner-only discovery worker starts/completes the request; the app publishes its checked results directly into the feed, with canonical URL and employer-ID deduplication and existing drafts/status preserved. The request and last completed search persist separately from the profile in the existing schema. No client access key, external CV upload, browser scraping, or extra model subscription is needed.
+- The automatic job search is run by an authorized Dot automation, not an invisible browser script or paid API. The UI accurately shows queued, running, completed or blocked; requests wait until the next worker check. The worker reads current profile/preferences, verifies live employer sources, checks actual role/location requirements, stores 0–10 worthwhile results (never pads), and publishes source-check counts. User-facing match labels indicate research priority, not employability or verified qualification; candidate evidence remains unconfirmed unless reviewed. A saved search preference alone does not activate a worker. Run the end-to-end browser test and activate/verify the authorized Dot schedule after production deploy.
