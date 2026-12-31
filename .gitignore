@@ -17,3 +17,6 @@ apps/tech-stack/generated-*.mjs
 
 # Generated private LinkedIn Learning browser bundles
 apps/linkedin-learning/generated-*.mjs
+
+# Generated private Career Desk bundle
+apps/career-desk/generated-client.mjs

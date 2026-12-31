@@ -1,0 +1,57 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {gateway} from './gateway.mjs';import {MemoryCareerRepository,SqlCareerRepository} from './repository.mjs';
+import {opportunity,profile,fit,dedupKey,emptyProfile,mailto,taskBundle} from './model.mjs';
+import {docx,zip} from './documents.mjs';import {gateway as catalog} from '../tools/gateway.mjs';
+const origin='https://www.vagoel.com',base='/tools/career-desk',repo=new MemoryCareerRepository(),ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test',auth={ownerEmail,collaboratorEmail,repository:repo,user:{email:ownerEmail},signIn:()=>new Response('Login',{status:401,headers:{'x-nf-sign-in':base}})},candidate={...auth,user:{email:collaboratorEmail}},other={...auth,user:{email:'stranger@example.test'}},anonymous={...auth,user:null};
+const get=(path='/api',a=auth)=>gateway(new Request(origin+base+path),a);
+const post=(data,a=auth,from=origin)=>gateway(new Request(origin+base+'/api',{method:'POST',headers:{'Content-Type':'application/json',origin:from},body:JSON.stringify(data)}),a);
+const evidence={id:'claim-1',claim:'Led a synthetic delivery project.',source:'Fictional CV',verified:true};
+const job={title:'Synthetic delivery lead',company:'Example employer',location:'Abu Dhabi',url:'https://example.test/jobs/123?utm_source=test',jd:'A fictional opportunity.',checkedAt:new Date().toISOString().slice(0,10),sourceStatus:'open',requirements:[{text:'Delivery leadership',kind:'required',state:'met',evidenceIds:['claim-1']}]};
+test('two independently authenticated accounts only; ACL is fail closed',async()=>{
+ for(const path of ['', '/api','/app.css','/app.js']){assert.equal((await get(path)).status,200);assert.equal((await get(path,candidate)).status,200);assert.equal((await get(path,other)).status,403);assert.equal((await get(path,anonymous)).status,401);assert.equal((await get(path,{...auth,collaboratorEmail:''})).status,503)}
+ assert.equal((await get('/api',{...auth,collaboratorEmail:ownerEmail})).status,503);
+ assert.equal((await get('/api')).headers.get('cache-control'),'private, no-store');assert.equal((await get('/api')).headers.get('access-control-allow-origin'),null);
+ const html=await (await get('')).text();assert.doesNotMatch(html,/owner@example|candidate@example|Synthetic delivery lead/);
+ const c=await (await catalog(new Request(origin+'/tools'),candidate)).text();assert.match(c,/Career Desk/);assert.doesNotMatch(c,/Dubai Research Desk|Abu Dhabi Research Desk|My Notes|Tech Stack Builder|LinkedIn Learning|href="\/analytics"/);
+ const a=await (await catalog(new Request(origin+'/tools'),anonymous)).text();assert.doesNotMatch(a,/Career Desk|\/tools\/career-desk/);
+ const stranger=await (await catalog(new Request(origin+'/tools'),other)).text();assert.doesNotMatch(stranger,/Career Desk/);
+});
+test('CSRF, origin, query and method deny',async()=>{
+ assert.equal((await post({action:'save-profile',revision:0,data:{}},auth,'https://other.test')).status,403);
+ assert.equal((await gateway(new Request('https://example.test'+base+'/api'),auth)).status,404);
+ assert.equal((await get('/api?x=1')).status,404);assert.equal((await get('/private.json')).status,404);
+ assert.equal((await gateway(new Request(origin+base+'/api',{method:'DELETE'}),auth)).status,405)
+});
+test('CRUD profile and opportunities, conflict protection, dedup, candidate shares only isolated workspace',async()=>{
+ const initial=await (await get()).json();assert.equal(initial.profile.revision,0);assert.deepEqual(initial.records,[]);
+ let r=await post({action:'save-profile',revision:0,data:{name:'Synthetic candidate',evidence:[evidence],roles:['Delivery leadership'],locations:['UAE']}});assert.equal(r.status,200);assert.equal((await r.json()).revision,1);
+ r=await post({action:'save-job',revision:0,data:job},candidate);assert.equal(r.status,200);let item=await r.json();assert.equal(item.data.requirements[0].state,'met');
+ assert.equal((await post({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/123?utm_source=another'}})).status,409);
+ assert.equal((await post({action:'save-job',id:item.id,revision:0,data:job})).status,409);
+ r=await post({action:'save-job',id:item.id,revision:1,data:{...item.data,status:'Shortlisted',draft:{resume:'Synthetic proof',cover:'Draft only',email:'Please review',recipient:'someone@example.test',subject:'Draft',evidenceIds:['claim-1']}}});assert.equal(r.status,200);item=await r.json();assert.equal(item.revision,2);
+ assert.equal((await (await get('/api',candidate)).json()).records[0].data.status,'Shortlisted');
+ assert.equal((await post({action:'delete-job',id:item.id,revision:1})).status,409);assert.equal((await post({action:'delete-job',id:item.id,revision:2})).status,200);assert.deepEqual((await (await get()).json()).records,[]);
+});
+test('matching cannot credit unverified evidence; closed and excluded sources excluded',()=>{
+ const p=profile({...emptyProfile,evidence:[evidence]});assert.equal(fit(job,p).eligible,true);
+ const q=profile({...emptyProfile,evidence:[{...evidence,verified:false}]});assert.equal(opportunity(job,q).requirements[0].state,'unknown');assert.equal(fit(job,q).eligible,false);
+ assert.equal(fit({...job,sourceStatus:'closed'},p).eligible,false);assert.equal(fit(job,{...p,excludedCompanies:['Example employer']}).eligible,false);
+ assert.throws(()=>opportunity({...job,url:'javascript:alert(1)'},p));assert.throws(()=>opportunity({...job,checkedAt:''},p));assert.throws(()=>opportunity({...job,postedAt:'2026-02-31'},p));
+ assert.equal(dedupKey(job),'https://example.test/jobs/123');assert.match(mailto({recipient:'a@example.test',subject:'Example & test',email:'Line 1\nLine 2'}),/Example%20%26%20test/);
+ assert.equal(taskBundle(p,[job]).type,'career-desk-task');
+});
+test('minimal DOCX and ZIP generated offline',()=>{const d=docx('A & B\nSynthetic CV');assert.equal(new DataView(d.buffer).getUint32(0,true),0x04034b50);assert.match(new TextDecoder().decode(d),/A &amp; B/);assert.match(new TextDecoder().decode(zip({'resume.docx':d,'email.txt':'draft'})),/email.txt/)});
+test('SQLite adapter exercises actual schema, CAS and both duplicate constraints',async()=>{
+ const {DatabaseSync}=await import('node:sqlite'),{readFileSync}=await import('node:fs'),db=new DatabaseSync(':memory:');
+ db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ const repo=new SqlCareerRepository(async(sql,params)=>db.prepare(sql).all(...params));
+ const {CareerService}=await import('./service.mjs'),s=new CareerService(repo);
+ await s.apply({action:'save-profile',revision:0,data:{evidence:[evidence]}});
+ const r=await s.apply({action:'save-job',revision:0,data:{...job,externalId:'E-123'}});
+ await assert.rejects(s.apply({action:'save-job',revision:0,data:{...job,url:'https://example.test/alternate',externalId:'E-123'}}),/already exists/);
+ await assert.rejects(s.apply({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/123?utm_source=else'}}),/already exists/);
+ assert.equal((await s.list()).records.length,1);
+ const u=await s.apply({action:'save-job',id:r.id,revision:1,data:{...r.data,status:'Shortlisted'}});
+ assert.equal(u.revision,2);await assert.rejects(s.apply({action:'delete-job',id:r.id,revision:1}),/changed elsewhere/);
+ await s.apply({action:'delete-job',id:r.id,revision:2});assert.equal((await s.list()).records.length,0);db.close();
+});

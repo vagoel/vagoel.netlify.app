@@ -13,8 +13,8 @@
     "build": "npm run build -w @vagoel/portfolio",
     "preview": "npm run preview -w @vagoel/portfolio",
     "test": "node --test netlify/lib/*.test.mjs apps/*/*.test.mjs packages/*/*.test.mjs",
-    "pretest": "node scripts/build-notes.mjs && node scripts/build-tech-stack.mjs && node scripts/build-linkedin-learning.mjs",
-    "prebuild": "node scripts/build-notes.mjs && node scripts/build-tech-stack.mjs && node scripts/build-linkedin-learning.mjs"
+    "pretest": "node scripts/build-notes.mjs && node scripts/build-tech-stack.mjs && node scripts/build-linkedin-learning.mjs && node scripts/build-career-desk.mjs",
+    "prebuild": "node scripts/build-notes.mjs && node scripts/build-tech-stack.mjs && node scripts/build-linkedin-learning.mjs && node scripts/build-career-desk.mjs"
   },
   "dependencies": {
     "@netlify/access": "0.1.1",
