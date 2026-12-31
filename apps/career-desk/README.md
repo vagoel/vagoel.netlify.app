@@ -88,3 +88,32 @@ until regenerated. The ZIP includes the validated matching .docx and .pdf
 when ready, otherwise an explicitly labeled text-only draft. Cover letter
 downloads retain the existing draft workflow. No document content is committed
 to Git or transmitted to employers automatically.
+
+### Mobile documents and private cloud renderer
+
+The authenticated `/tools/career-desk/documents/<opportunity-id>/<filename>`
+links return the actual stored bytes with exact MIME type, safe filename,
+private/no-store caching, HEAD and single byte-range support. No Blob URL or
+asynchronous browser download is needed. PDF preview uses a separate inline
+route. Stale or pending resumes fail closed: Word and PDF controls remain
+visible but disabled, never return a placeholder PDF. The application ZIP,
+cover-letter DOCX, email text, and original template also have direct private
+routes. Email subject/body can be copied individually or opened in the
+user's native mail app; no Gmail account access or message sending.
+
+For a Mac-independent private worker, use the selected original DOCX and
+exact targeted edit plan with `scripts/format-career-resume.py` to preserve
+all original style parts. Render the original and modified documents using
+`scripts/render-career-resume-cloud.py --source <private-original.docx>
+--word <private-tailored.docx> --source-sha256 <hash> --word-sha256 <hash>
+--output-dir <new-private-output-directory>` on an authorized cloud machine
+with the local LibreOffice and Poppler binaries. This command does not use
+an online conversion service. It verifies hashes, A4/page size and pagination,
+selectable nonempty page text, and produces PNGs of original and tailored
+PDFs for comparison. Cloud fonts can differ from Word; the worker must review
+both renderings and report any meaningful font or layout difference, never
+claim pixel-perfect cross-renderer equivalence. Do not use a generic PDF for
+an original-template export. Publish only the verified pair to Career Desk
+using the existing authenticated worker UI, with revision and hash checks.
+Keep all originals and outputs in the owner's private application or
+restricted temporary worker storage; no public artifacts or CV source control.
