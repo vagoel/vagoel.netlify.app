@@ -7,6 +7,7 @@ export const TOOLS=Object.freeze([
  Object.freeze({id:'tech-stack-builder',visibility:'private',category:'Productivity',name:'Tech Stack Builder',description:'Curate technology research and compose reusable project blueprints.',keywords:'technology registry architecture scaffold migration markdown blueprint frameworks libraries database',href:'/tools/tech-stack'}),
  Object.freeze({id:'linkedin-learning',visibility:'private',category:'Productivity',name:'LinkedIn Learning',description:'Collect, search and review posts worth revisiting.',keywords:'LinkedIn learning reacted reposted notes tags posts reading knowledge',href:'/tools/linkedin-learning'})
 ]);
+export const CAREER_TOOL=Object.freeze({id:'career-desk',visibility:'private',category:'Productivity',name:'Career Desk',description:'Discover verified roles and prepare application packs.',keywords:'career job opportunities resume cover letter application',href:'/tools/career-desk'});
 export function visibleTools(owner=false,registry=TOOLS){
  return registry.filter(tool=>tool.visibility==='public'||(owner===true&&tool.visibility==='private'));
 }

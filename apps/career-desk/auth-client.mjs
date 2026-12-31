@@ -1,0 +1,16 @@
+import {getUser,login,logout,handleAuthCallback,acceptInvite,requestPasswordRecovery,updateUser} from '@netlify/identity';
+const $=id=>document.getElementById(id),base='/tools/career-desk',form=$('auth-form'),session=$('session-panel'),email=$('auth-email'),password=$('auth-password'),status=$('auth-status');let mode='login',inviteToken=null,busy=false;
+function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
+function change(next){
+ mode=next;form.hidden=false;session.hidden=true;email.required=next==='login'||next==='forgot';$('email-label').hidden=!email.required;password.required=next!=='forgot';$('password-label').hidden=!password.required;password.autocomplete=next==='login'?'current-password':'new-password';password.value='';$('forgot').hidden=next!=='login';$('back-login').hidden=next==='login';$('auth-submit').textContent=({login:'Sign in',forgot:'Send recovery link',invite:'Accept invitation',recovery:'Set new password'})[next];
+ $('auth-instruction').textContent=({login:'Sign in with your invited application account.',forgot:'Enter the email used for your invitation.',invite:'Choose a password for your invited account.',recovery:'Choose a new password for your account.'})[next];
+}
+function active(){form.hidden=true;session.hidden=false;message('Open Career Desk to verify your access.')}
+$('forgot').onclick=()=>{change('forgot');message('')};$('back-login').onclick=()=>{inviteToken=null;change('login');message('')};
+$('sign-out').onclick=async()=>{try{await logout();inviteToken=null;change('login');message('Signed out.')}catch{message('Sign-out could not be completed. Please retry.',true)}};
+form.onsubmit=async e=>{
+ e.preventDefault();if(busy)return;busy=true;$('auth-submit').disabled=true;message('Please wait…');
+ try{if(mode==='invite'){if(!inviteToken)throw Error('Missing invitation');const invited=await acceptInvite(inviteToken,password.value);inviteToken=null;if(!invited?.email)throw Error('Invitation account missing email');await login(invited.email,password.value);location.replace(base)}else if(mode==='recovery'){await updateUser({password:password.value});location.replace(base)}else if(mode==='forgot'){await requestPasswordRecovery(email.value.trim());change('login');message('If your account exists, a recovery email has been sent.')}else{await login(email.value.trim(),password.value);location.replace(base)}}catch{message(mode==='login'?'Unable to sign in. Check your invited email and password.':'Unable to complete this request. The invitation or recovery link may have expired.',true)}finally{password.value='';busy=false;$('auth-submit').disabled=false}
+};
+async function initialize(){try{const result=await handleAuthCallback();if(result?.type==='invite'&&result.token){inviteToken=result.token;change('invite');message('Invitation received.')}else if(result?.type==='recovery'){change('recovery');message('Recovery link verified.')}else if(result?.user){location.replace(base)}else if(await getUser()){active()}else{change('login');message('')}}catch{change('login');message('Unable to complete authentication. Sign in or request a fresh invitation.',true)}}
+window.addEventListener('hashchange',()=>{if(/^#(?:confirmation_token|recovery_token|invite_token|email_change_token|access_token)=/.test(location.hash))void initialize()});void initialize();
