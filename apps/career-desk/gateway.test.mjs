@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {gateway} from './gateway.mjs';import {resolveCareerIdentity} from './access.mjs';import {MemoryCareerRepository,SqlCareerRepository} from './repository.mjs';
-import {opportunity,profile,fit,dedupKey,emptyProfile,mailto,taskBundle} from './model.mjs';
+import {opportunity,profile,fit,dedupKey,emptyProfile,mailto,taskBundle,isActiveOpportunity} from './model.mjs';
 import {docx,zip} from './documents.mjs';import {gateway as catalog} from '../tools/gateway.mjs';
 const origin='https://www.vagoel.com',base='/tools/career-desk',repo=new MemoryCareerRepository(),ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test',auth={ownerEmail,collaboratorEmail,repository:repo,user:{email:ownerEmail},signIn:()=>new Response('Login',{status:401,headers:{'x-nf-sign-in':base}})},candidate={...auth,user:null,identityUser:{id:'identity-candidate',email:collaboratorEmail,confirmedAt:new Date().toISOString()}},other={...auth,user:{email:'stranger@example.test'}},anonymous={...auth,user:null};
 const get=(path='/api',a=auth)=>gateway(new Request(origin+base+path),a);
@@ -138,4 +138,13 @@ test('application preparation is queued by candidate, owner completes only selec
  await post({action:'save-job',id:otherRow.id,revision:otherRow.revision,data:{...otherRow.data,rationale:'Candidate edit'}},b);
  assert.equal((await complete(draft)).status,409);assert.equal((await repo.get(otherRow.id)).data.rationale,'Candidate edit');assert.equal((await repo.get(otherRow.id)).data.draft,null);
  response=await post({action:'fail-discovery',revision:d.revision,runId:d.data.runId,data:{note:'Opportunity changed'}},a);assert.equal(response.status,200);
+});
+
+test('active scope retains reviewable jobs and excludes historical and closed roles',()=>{
+ const preferences=profile({...emptyProfile,excludedCompanies:['Example Excluded']});
+ for(const status of ['For review','Shortlisted','Draft ready'])assert.equal(isActiveOpportunity({...job,status},preferences),true);
+ for(const status of ['Applied','Rejected','Archived'])assert.equal(isActiveOpportunity({...job,status},preferences),false);
+ assert.equal(isActiveOpportunity({...job,status:'For review',sourceStatus:'closed'},preferences),false);
+ assert.equal(isActiveOpportunity({...job,status:'For review',sourceStatus:'unverified'},preferences),true);
+ assert.equal(isActiveOpportunity({...job,status:'For review',company:'EXAMPLE EXCLUDED'},preferences),false);
 });
