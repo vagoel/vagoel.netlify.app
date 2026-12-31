@@ -48,3 +48,43 @@ For multi-engine regression, run `CAREER_BROWSER=chromium node scripts/test-care
 ### Scan and application preparation
 
 The For You page has one primary scan action, optional company and specific-job searches, and automatic private feed refresh. A selected opportunity shows coverage of required criteria with CV-linked context distinguished from candidate-confirmed evidence. The percentage measures documented coverage, not likelihood of being hired or eligibility. No percentage is shown if nothing is reviewed or linked. Prepare application queues a selected-opportunity task for the owner-only Dot worker, using the existing durable discovery state. The worker returns a draft containing the chosen resume variant ID, tailored résumé, cover letter and email; the recipient remains blank. No outbound email or application is sent. Profile/opportunity revision checks prevent overwriting edits; existing drafts remain editable and portable via the More options menu. The worker needs an authenticated session and consumes the existing scheduled checks, not a paid model API.
+
+### Original-template resume exports
+
+Career Desk stores an editable DOCX separately from each extracted CV variant.
+The original may be attached or replaced from the variant card; onboarding
+keeps an editable DOCX (up to 600 KB) when supplied. A PDF-only or pasted CV
+needs an explicit matching editable Word source to enable fidelity exports.
+The source and completed Word/PDF pair are private records; the normal feed
+returns only metadata. Workspace JSON is text and metadata, not a binary
+document backup. Download the original and completed files separately.
+
+The owner-only worker's **Formatted resume operations** lists application
+drafts with an attached original. A pending item requires local document
+preparation; the formatted pair is not a reconstruction from unstyled
+Markdown. Use `scripts/format-career-resume.py source.docx --inspect` to list
+paragraph slots locally, prepare an exact old/new span edit plan (no real
+candidate data or plans in this repository), and run:
+
+```
+python3 scripts/format-career-resume.py source.docx --plan edits.json --output tailored.docx
+```
+
+Use small, role-specific edits and retain original formatting runs, headings,
+tables, margins and styles. Do not invent facts or retain unsupported claims.
+The helper preserves all non-body ZIP parts byte-for-byte, does not overwrite
+the source and validates each exact replacement. Render the actual resulting
+DOCX using an authorized on-device Word renderer (select local printing PDF
+export, never an online conversion service); inspect every page and verify
+font, colors, paper size, structure, legibility and text before publishing
+the paired files. Publish both through the owner-only controls, verify the
+matching job/draft/template fingerprints first. The endpoint rejects altered
+styles/structural formatting, oversized documents, stale revisions, and
+non-owner publication. If a source or renderer is unavailable, leave the
+formatted export pending rather than generating a generic substitute.
+
+A changed draft or editable source makes the previous formatted pair unavailable
+until regenerated. The ZIP includes the validated matching .docx and .pdf
+when ready, otherwise an explicitly labeled text-only draft. Cover letter
+downloads retain the existing draft workflow. No document content is committed
+to Git or transmitted to employers automatically.
