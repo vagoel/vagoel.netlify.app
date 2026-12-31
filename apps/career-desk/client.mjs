@@ -1,4 +1,6 @@
 import Fuse from 'fuse.js';
+import {getUser as restoreIdentitySession} from '@netlify/identity';
+if(document.body.dataset.careerCollaborator==='true')void restoreIdentitySession().catch(()=>{});
 import {UnifiedSearch} from '../../packages/ui/unified-search.mjs';
 import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets.mjs';
 import {emptyProfile,profile,fit,opportunity,dedupKeys,statuses,taskBundle,mailto} from './model.mjs';

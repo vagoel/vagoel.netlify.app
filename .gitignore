@@ -19,4 +19,4 @@ apps/tech-stack/generated-*.mjs
 apps/linkedin-learning/generated-*.mjs
 
 # Generated private Career Desk bundle
-apps/career-desk/generated-client.mjs
+apps/career-desk/generated-*.mjs

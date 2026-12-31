@@ -1,18 +1,33 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {gateway} from './gateway.mjs';import {MemoryCareerRepository,SqlCareerRepository} from './repository.mjs';
+import {gateway} from './gateway.mjs';import {resolveCareerIdentity} from './access.mjs';import {MemoryCareerRepository,SqlCareerRepository} from './repository.mjs';
 import {opportunity,profile,fit,dedupKey,emptyProfile,mailto,taskBundle} from './model.mjs';
 import {docx,zip} from './documents.mjs';import {gateway as catalog} from '../tools/gateway.mjs';
-const origin='https://www.vagoel.com',base='/tools/career-desk',repo=new MemoryCareerRepository(),ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test',auth={ownerEmail,collaboratorEmail,repository:repo,user:{email:ownerEmail},signIn:()=>new Response('Login',{status:401,headers:{'x-nf-sign-in':base}})},candidate={...auth,user:{email:collaboratorEmail}},other={...auth,user:{email:'stranger@example.test'}},anonymous={...auth,user:null};
+const origin='https://www.vagoel.com',base='/tools/career-desk',repo=new MemoryCareerRepository(),ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test',auth={ownerEmail,collaboratorEmail,repository:repo,user:{email:ownerEmail},signIn:()=>new Response('Login',{status:401,headers:{'x-nf-sign-in':base}})},candidate={...auth,user:null,identityUser:{id:'identity-candidate',email:collaboratorEmail,confirmedAt:new Date().toISOString()}},other={...auth,user:{email:'stranger@example.test'}},anonymous={...auth,user:null};
 const get=(path='/api',a=auth)=>gateway(new Request(origin+base+path),a);
 const post=(data,a=auth,from=origin)=>gateway(new Request(origin+base+'/api',{method:'POST',headers:{'Content-Type':'application/json',origin:from},body:JSON.stringify(data)}),a);
 const evidence={id:'claim-1',claim:'Led a synthetic delivery project.',source:'Fictional CV',verified:true};
 const job={title:'Synthetic delivery lead',company:'Example employer',location:'Abu Dhabi',url:'https://example.test/jobs/123?utm_source=test',jd:'A fictional opportunity.',checkedAt:new Date().toISOString().slice(0,10),sourceStatus:'open',requirements:[{text:'Delivery leadership',kind:'required',state:'met',evidenceIds:['claim-1']}]};
 test('two independently authenticated accounts only; ACL is fail closed',async()=>{
- for(const path of ['', '/api','/app.css','/app.js']){assert.equal((await get(path)).status,200);assert.equal((await get(path,candidate)).status,200);assert.equal((await get(path,other)).status,403);assert.equal((await get(path,anonymous)).status,401);assert.equal((await get(path,{...auth,collaboratorEmail:''})).status,503)}
+ for(const path of ['', '/api','/app.css','/app.js']){assert.equal((await get(path)).status,200);assert.equal((await get(path,candidate)).status,200);assert.equal((await get(path,other)).status,403);assert.equal((await get(path,anonymous)).status,path===''?303:401);assert.equal((await get(path,{...auth,collaboratorEmail:''})).status,503)}
  assert.equal((await get('/api',{...auth,collaboratorEmail:ownerEmail})).status,503);
+ assert.equal((await get('/api',{...auth,user:{email:collaboratorEmail}})).status,403,'collaborator cannot authenticate via team identity');
+ assert.equal((await get('/api',{...candidate,identityUser:{...candidate.identityUser,confirmedAt:undefined}})).status,403,'unconfirmed or offline-claim fallback identity denied');
+ assert.equal((await get('/api',{...candidate,identityUser:{...candidate.identityUser,email:'stranger@example.test'}})).status,403);
+ assert.equal((await get('/api',{...candidate,identityUser:{...candidate.identityUser,email:ownerEmail}})).status,403,'app identity cannot impersonate team owner');
+ assert.equal((await get('/api',{...candidate,identityUser:{...candidate.identityUser,id:''}})).status,403);
+ const spoof=await gateway(new Request(origin+base+'/api',{headers:{'X-User-Email':collaboratorEmail,'X-Netlify-Identity':JSON.stringify(candidate.identityUser),Cookie:'nf_jwt=forged'}}),anonymous);assert.equal(spoof.status,401);
+ for(const path of ['/sign-in','/sign-in/app.css','/sign-in/app.js']){const r=await get(path,anonymous);assert.equal(r.status,200);assert.doesNotMatch(await r.text(),/owner@example.test|candidate@example.test|Synthetic delivery lead/);assert.equal(r.headers.get('cache-control'),'private, no-store')}
+ assert.equal((await get('/owner-sign-in',anonymous)).headers.get('x-nf-sign-in'),base);
+ assert.equal((await get('/owner-sign-in',other)).status,403);
+ assert.equal((await get('/owner-sign-in',auth)).headers.get('location'),base);
+ assert.equal(await resolveCareerIdentity(auth.user,ownerEmail,()=>{throw Error('Owner should not fetch identity')}),null);
+ assert.equal(await resolveCareerIdentity(null,ownerEmail,()=>{throw Error('Backend failure')}),null);
+ assert.deepEqual(await resolveCareerIdentity(null,ownerEmail,async()=>candidate.identityUser),candidate.identityUser);
  assert.equal((await get('/api')).headers.get('cache-control'),'private, no-store');assert.equal((await get('/api')).headers.get('access-control-allow-origin'),null);
  const html=await (await get('')).text();assert.doesNotMatch(html,/owner@example|candidate@example|Synthetic delivery lead/);
  const c=await (await catalog(new Request(origin+'/tools'),candidate)).text();assert.match(c,/Career Desk/);assert.doesNotMatch(c,/Dubai Research Desk|Abu Dhabi Research Desk|My Notes|Tech Stack Builder|LinkedIn Learning|href="\/analytics"/);
+ const {gateway:notes}=await import('../notes/gateway.mjs'),{gateway:stack}=await import('../tech-stack/gateway.mjs'),{gateway:learning}=await import('../linkedin-learning/gateway.mjs');
+ for(const [handle,path] of [[notes,'/tools/notes/api'],[stack,'/tools/tech-stack/api'],[learning,'/tools/linkedin-learning/api']])assert.notEqual((await handle(new Request(origin+path),candidate)).status,200);
  const a=await (await catalog(new Request(origin+'/tools'),anonymous)).text();assert.doesNotMatch(a,/Career Desk|\/tools\/career-desk/);
  const stranger=await (await catalog(new Request(origin+'/tools'),other)).text();assert.doesNotMatch(stranger,/Career Desk/);
 });

@@ -3,7 +3,9 @@ import './style.css';
 import { detectCapabilities } from './utils/device';
 import { installPublicAnalytics } from './portfolio-analytics';
 
-installPublicAnalytics();
+const identityCallback = /^#(?:confirmation_token|recovery_token|invite_token|email_change_token|access_token)=/.test(location.hash);
+if (identityCallback) location.replace('/tools/career-desk/sign-in' + location.hash);
+else installPublicAnalytics();
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
@@ -49,4 +51,4 @@ const main = async () => {
   }
 };
 
-void main();
+if (!identityCallback) void main();
