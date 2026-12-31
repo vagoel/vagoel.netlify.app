@@ -13,11 +13,21 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
  const browser=await playwright[engine].launch({headless:true,downloadsPath:path.resolve('.scratch','career-downloads')});
  const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true}),errors=[],external=[];
  page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.violations=[];document.addEventListener('securitypolicyviolation',e=>window.violations.push(e.violatedDirective+' '+e.blockedURI+' '+e.sourceFile+':'+e.lineNumber+' '+e.sample+' '+(e.target?.outerHTML||'').slice(0,200)))});
- await page.route('**/*',async route=>{const r=route.request(),url=new URL(r.url());if(url.origin!==origin){external.push(url.href);return route.abort()}const h=await r.allHeaders();if(r.method()==='POST')h.origin=origin;const response=await gateway(new Request(url.href,{method:r.method(),headers:h,body:r.postData()||undefined}),{ownerEmail,collaboratorEmail,user:{email:ownerEmail},repository:repo});return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})});
+ // Use an actual loopback HTTP server so WebKit native downloads do not bypass a route mock.
+ const http=require('node:http'),requests=[];const server=http.createServer(async(req,res)=>{try{
+  const u=new URL(req.url,origin),chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const headers={...req.headers};if(req.method==='POST')headers.origin=origin;delete headers.host;
+  const response=await gateway(new Request(origin+u.pathname+u.search,{method:req.method,headers,body:chunks.length?Buffer.concat(chunks):undefined}),{ownerEmail,collaboratorEmail,user:{email:ownerEmail},repository:repo});
+  if(u.pathname.includes('/documents/')||u.pathname.includes('/templates/'))requests.push({path:u.pathname,status:response.status,type:response.headers.get('content-type')});
+  res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+ }catch(e){res.writeHead(500,{'Content-Type':'text/plain'});res.end(String(e))}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const testOrigin='http://127.0.0.1:'+server.address().port;
+ await page.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin!==testOrigin){external.push(u.href);return route.abort()}return route.continue()});
+ const link=name=>page.getByRole('link',{name,exact:true});
  const $=id=>page.locator('#'+id),btn=name=>page.getByRole('button',{name,exact:true}),txt=(text,exact=true)=>page.getByText(text,{exact}),label=name=>page.getByLabel(name,{exact:true}),download=async b=>{const wait=page.waitForEvent('download');await b.click();return wait},validateJson=async d=>JSON.parse(fs.readFileSync(await d.path(),'utf8')),importFile=async(id,data)=>$(id).setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
- const snap=async name=>{if(process.env.CAREER_SCREENSHOTS==='1')await page.screenshot({path:'.scratch/career-'+engine+'-'+name+'.png',fullPage:!await $('reader').isVisible()})};
+ const snap=async name=>{if(process.env.CAREER_SCREENSHOTS==='1')await page.screenshot({path:'.scratch/career-'+engine+'-'+name+'.png',caret:'initial',fullPage:!await $('reader').isVisible()})};
  try{
-  await page.goto(origin+base);await txt('3 opportunities').waitFor();await $('theme').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await snap('today-dark');
+  await page.goto(testOrigin+base);await txt('3 opportunities').waitFor();await $('theme').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await snap('today-dark');
   await $('search').fill('delivry');await btn('Technical Delivery Lead').waitFor();await page.keyboard.press('Escape');await $('clear').click();await txt('3 opportunities').waitFor();
   await $('search').fill('#data');await page.getByRole('option',{name:'Filter by tag data, 1 opportunity'}).waitFor();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await btn('Remove tag data').waitFor();await txt('1 opportunity').waitFor();await $('clear').click();
   await btn('Profile & preferences').click();await txt('Example Candidate').waitFor();await snap('profile-dark');
@@ -30,20 +40,48 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   await btn('Close application studio').click();await $('worker-open').click();await $('worker-start').click();await txt('Search started').waitFor();
   const context=JSON.parse(await $('worker-context').inputValue());assert.equal(context.selectedOpportunity.title,'Technical Delivery Lead');
   await $('worker-result').fill(JSON.stringify({draft:{resume:'Synthetic automatically tailored CV',cover:'Synthetic cover letter',email:'Synthetic email draft',subject:'Application',recipient:'',resumeVariantId:'example-resume',evidenceIds:['example-1']}}));await $('worker-complete').click();await txt('Published privately · application draft ready').waitFor();await btn('Close discovery operations').click();
-  await btn('Technical Delivery Lead').click();await page.getByText('Based on Delivery CV').waitFor();await page.getByText('Synthetic automatically tailored CV').waitFor();assert.match(await $('reader-body').innerText(),/Formatted exports are pending the private document worker/);await btn('Close application studio').click();await $('worker-open').click();
-  const formatContext=JSON.parse(await $('format-context').inputValue());assert.equal(formatContext.title,'Technical Delivery Lead');assert.equal(formatContext.templateName,'source.docx');assert.equal((await download($('format-template'))).suggestedFilename(),'source.docx');
-  await $('format-word').setInputFiles({name:'tailored.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:formattedWord});await $('format-pdf').setInputFiles({name:'tailored.pdf',mimeType:'application/pdf',buffer:formattedPDF});await $('format-publish').click();await txt('Formatted Word and PDF published privately.').waitFor();await btn('Close discovery operations').click();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await btn('Technical Delivery Lead').click();await btn('Download Word').waitFor();assert.equal((await download(btn('Download Word'))).suggestedFilename(),'tailored-resume.docx');assert.equal((await download(btn('Download PDF'))).suggestedFilename(),'tailored-resume.pdf');await $('draft-options').locator('summary').click();
+  await btn('Technical Delivery Lead').click();await page.getByText('Based on Delivery CV').waitFor();await page.getByText('Review résumé text',{exact:true}).click();await page.getByText('Synthetic automatically tailored CV').waitFor();assert.match(await $('reader-body').innerText(),/Formatted exports are pending the private document worker/);await btn('Close application studio').click();await $('worker-open').click();
+  const formatContext=JSON.parse(await $('format-context').inputValue());assert.equal(formatContext.title,'Technical Delivery Lead');assert.equal(formatContext.templateName,'source.docx');const sourceDownload=await download($('format-template'));assert.equal(sourceDownload.suggestedFilename(),'source.docx');assert.deepEqual(fs.readFileSync(await sourceDownload.path()),sourceWord);
+  await $('format-word').setInputFiles({name:'tailored.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:formattedWord});await $('format-pdf').setInputFiles({name:'tailored.pdf',mimeType:'application/pdf',buffer:formattedPDF});await $('format-publish').click();await txt('Formatted Word and PDF published privately.').waitFor();await btn('Close discovery operations').click();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await btn('Technical Delivery Lead').click();await link('Download Word').waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await link('Download Word').scrollIntoViewIfNeeded();await snap('mobile-resume-files');
+  const wordDownload=await download(link('Download Word'));assert.match(wordDownload.suggestedFilename(),/-resume\.docx$/);assert.deepEqual(fs.readFileSync(await wordDownload.path()),formattedWord);
+  const pdfDownload=await download(link('Download PDF'));assert.match(pdfDownload.suggestedFilename(),/-resume\.pdf$/);assert.deepEqual(fs.readFileSync(await pdfDownload.path()),formattedPDF);
+  assert.match(await link('Preview PDF').getAttribute('href'),/\/documents\/[a-f0-9-]+\/resume-preview\.pdf$/);
+  assert.equal(await link('Open email app').getAttribute('href'),'mailto:?subject=Application&body=Synthetic%20email%20draft');
+  assert.equal(await page.getByLabel('Email subject',{exact:true}).inputValue(),'Application');assert.equal(await page.getByLabel('Email body',{exact:true}).inputValue(),'Synthetic email draft');
+  await btn('Copy subject').click();await btn('Copy body').click();assert.match(await $('reader-status').innerText(),/copied|selected/);
+  const letter=await download(link('Download DOCX'));assert.match(letter.suggestedFilename(),/-cover-letter\.docx$/);assert.equal(fs.readFileSync(await letter.path()).readUInt32LE(0),0x04034b50);
+  const email=await download(link('Download email text'));assert.match(fs.readFileSync(await email.path(),'utf8'),/Subject: Application\r\n\r\nSynthetic email draft/);
+  const pack=await download(link('Download application pack'));const {unzipSync}=await import('fflate');const contents=unzipSync(fs.readFileSync(await pack.path()));assert.deepEqual(Buffer.from(contents['resume.docx']),formattedWord);assert.deepEqual(Buffer.from(contents['resume.pdf']),formattedPDF);
+  await snap('mobile-verified-downloads');
+  if(engine==='webkit'){
+   const iphone=await browser.newContext({...playwright.devices['iPhone 13'],acceptDownloads:true});
+   const phone=await iphone.newPage();
+   try{
+    await iphone.route('**/*',r=>new URL(r.request().url()).origin===testOrigin?r.continue():r.abort());
+    await phone.goto(testOrigin+base);await phone.getByRole('button',{name:'Technical Delivery Lead',exact:true}).click();
+    const wordAnchor=phone.getByRole('link',{name:'Download Word',exact:true}),pdfAnchor=phone.getByRole('link',{name:'Download PDF',exact:true});
+    const wordPromise=phone.waitForEvent('download');await wordAnchor.tap();const w=await wordPromise;assert.deepEqual(fs.readFileSync(await w.path()),formattedWord);
+    const pdfPromise=phone.waitForEvent('download');await pdfAnchor.tap();const p=await pdfPromise;assert.deepEqual(fs.readFileSync(await p.path()),formattedPDF);
+    assert.ok(await phone.evaluate(()=>document.querySelector('#reader-body').scrollWidth<=document.querySelector('#reader-body').clientWidth+1));
+    assert.equal(await phone.getByRole('link',{name:'Open email app',exact:true}).getAttribute('href'),'mailto:?subject=Application&body=Synthetic%20email%20draft');
+    if(process.env.CAREER_SCREENSHOTS==='1'){await pdfAnchor.scrollIntoViewIfNeeded();await phone.screenshot({path:'.scratch/career-webkit-iphone-downloads.png',caret:'initial'})}
+    console.log('iPhone 13 WebKit touch context PASS · exact DOCX/PDF bytes, email compose URL');
+   }finally{await iphone.close()}
+  }
+  await page.setViewportSize({width:1440,height:900});await $('draft-options').locator('summary').click();
   const draft=(await validateJson(await download($('draft-task')))).resultFormat;draft.draft={resume:'Example Candidate\nSynthetic imported CV',cover:'Synthetic cover',email:'Draft only',subject:'Example',recipient:'',evidenceIds:['example-1']};await importFile('draft-file',draft);
-  await txt('Review imported draft and evidence before saving.').waitFor();await $('save').click();await page.locator('#reader .document-preview').filter({hasText:'Synthetic imported CV'}).waitFor();assert.match(await $('reader-body').innerText(),/Formatted exports are pending the private document worker/);assert.equal(await btn('Download PDF').count(),0);
-  await $('prepare-pack').click();await label('Tailored résumé (plain text)').fill('Example Candidate\nSynthetic CV');await page.locator('#editor [name=cover]').fill('Synthetic cover letter');await label('Email subject').fill('Synthetic application');await page.locator('#editor [name=email]').fill('Draft only');await $('save').click();await page.locator('#reader .document-preview').filter({hasText:'Synthetic CV'}).waitFor();
-  assert.equal((await download(btn('Download application pack'))).suggestedFilename(),'application-pack.zip');await btn('Close application studio').click();
+  await txt('Review imported draft and evidence before saving.').waitFor();await $('save').click();await page.locator('#reader .document-preview').filter({hasText:'Synthetic imported CV'}).waitFor({state:'attached'});assert.match(await $('reader-body').innerText(),/Formatted exports are pending the private document worker/);assert.equal(await btn('Download PDF').isEnabled(),false);assert.equal(await btn('Download Word').isEnabled(),false);
+  await $('prepare-pack').click();await label('Tailored résumé (plain text)').fill('Example Candidate\nSynthetic CV');await page.locator('#editor [name=cover]').fill('Synthetic cover letter');await $('editor').getByLabel('Email subject',{exact:true}).fill('Synthetic application');await page.locator('#editor [name=email]').fill('Draft only');await $('save').click();await page.locator('#reader .document-preview').filter({hasText:'Synthetic CV'}).waitFor({state:'attached'});
+  assert.match((await download(link('Download application pack'))).suggestedFilename(),/-application-pack\.zip$/);await btn('Close application studio').click();
   // An independent worker publishes while the user remains inside the mobile reader.
   await page.setViewportSize({width:390,height:844});await snap('mobile-scan');await btn('Data Transformation Manager').click();assert.equal(await page.getByRole('img',{name:'50 percent of required criteria have associated CV evidence'}).count(),1);await snap('mobile-match');await btn('Close application studio').click();await btn('Enterprise Product Manager').click();await snap('mobile-prepare');
   assert.equal(await page.getByRole('img',{name:'Match not yet verified'}).count(),1);
   await $('prepare-pack').click();await txt('Preparation queued').waitFor();
   let queued=await repo.get('discovery');let running=await s.apply({action:'start-discovery',revision:queued.revision});
   await s.apply({action:'complete-discovery',revision:running.revision,runId:running.data.runId,data:{draft:{resume:'Mobile reader draft arrived',cover:'Fictional cover',email:'Fictional email',subject:'Application',recipient:'',resumeVariantId:'example-resume',evidenceIds:['example-1']}}});
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText('Mobile reader draft arrived',{exact:true}).waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText('Mobile reader draft arrived',{exact:true}).waitFor({state:'attached'});
   assert.ok(await page.evaluate(()=>{const footer=document.querySelector('#reader .dialog-footer'),r=footer.getBoundingClientRect();return r.bottom<=innerHeight+1&&r.top>=0&&document.querySelector('#reader-body').scrollWidth<=document.querySelector('#reader-body').clientWidth+1}));
   await snap('mobile-studio');await btn('Close application studio').click();await page.setViewportSize({width:1440,height:900});await btn('All').click();
   await $('new-job').click();await label('Job title').fill('Synthetic analyst');await label('Employer').fill('Example Bank');await label('Job description').fill('Fictional JD');await $('save').click();await btn('Synthetic analyst').click();
@@ -57,7 +95,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   await page.setViewportSize({width:1440,height:900});await $('theme').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await snap('today-light');
   await btn('Profile & preferences').click();await importFile('profile-file',{schema:1,type:'career-desk-profile',profile:{name:'Imported example candidate',summary:'Synthetic imported summary',roles:['Analyst'],locations:['Dubai'],onboarded:true,evidence:[{id:'example-1',source:'Synthetic CV',claim:'Imported claim',verified:true}]}});
   await txt('Replace current profile with this file').waitFor();await page.locator('#editor [name=replace]').check();await $('save').click();await $('profile-content').getByText('Imported example candidate',{exact:true}).waitFor();await txt('Unverified').waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.violations),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+  assert.deepEqual(await page.evaluate(()=>window.violations),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.ok(requests.some(x=>x.path.endsWith('/resume.pdf')&&x.status===200&&x.type==='application/pdf'));
   console.log(engine+' PASS · search menu, automatic preparation, cross-session mobile refresh, match ring, CRUD, draft import/export, responsive dark/light, zero external requests/CSP errors');
- }finally{await browser.close()}
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e);process.exitCode=1});

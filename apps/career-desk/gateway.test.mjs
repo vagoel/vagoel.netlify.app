@@ -172,3 +172,44 @@ test('private original template and formatted exports retain source styles and r
  await s.apply({action:'delete-job',id:row.id,revision:edited.revision});assert.equal((await s.list()).assets.length,1);
  await s.apply({action:'remove-template',id:'cv1',revision:t.revision});assert.equal((await s.list()).assets.length,0);
 });
+
+
+test('mobile HTTP downloads deliver exact verified bytes, enforce authentication and reject stale versions',async()=>{
+ const {CareerService}=await import('./service.mjs'),{encode,signature}=await import('./resume-assets.mjs'),{unzipSync,strFromU8}=await import('fflate');
+ const repo=new MemoryCareerRepository(),service=new CareerService(repo),a={...auth,repository:repo},b={...candidate,repository:repo};
+ const word=content=>zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles/>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+content+'</w:t></w:r></w:p></w:body></w:document>'});
+ const original=word('Synthetic original'),formatted=word('Synthetic formatted'),pdf=new TextEncoder().encode('%PDF-1.4\nSynthetic PDF test\n%%EOF');
+ await service.apply({action:'save-profile',revision:0,data:{...emptyProfile,resumes:[{id:'cv-1',name:'Example CV',text:'Synthetic only'}]}});
+ const template=await service.apply({action:'save-template',id:'cv-1',revision:0,data:{name:'Example CV.docx',docx:encode(original)}});
+ const d={resume:'Tailored CV',cover:'Dear Hiring Team,\nExample & <text>',email:'Line 1\nLine 2',subject:'Example & test',recipient:'hello@example.test',resumeVariantId:'cv-1',evidenceIds:[]},row=await service.apply({action:'save-job',revision:0,data:{...job,draft:d}}),path='/documents/'+row.id;
+ assert.equal((await get(path+'/resume.pdf',a)).status,409,'pending returns a clear response rather than a fake PDF');
+ const pendingZip=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',a)).arrayBuffer()));assert.ok(pendingZip['resume-draft.txt']);assert.ok(!pendingZip['resume.pdf']);
+ await service.apply({action:'save-formatted-resume',id:row.id,revision:row.revision,data:{draftHash:await signature(d),templateHash:template.templateHash,docx:encode(formatted),pdf:encode(pdf)}});
+ for(const actor of [a,b]){
+  for(const [name,type,expected] of [['resume.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',formatted],['resume.pdf','application/pdf',pdf],['resume-preview.pdf','application/pdf',pdf]]){
+   const response=await get(path+'/'+name,actor);assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),type);assert.equal(response.headers.get('cache-control'),'private, no-store');assert.equal(response.headers.get('vary'),'Cookie');
+   assert.match(response.headers.get('content-disposition'),name==='resume-preview.pdf'?/^inline; filename="[^"]+\.pdf"$/:/^attachment; filename="[^"]+\.(?:docx|pdf)"$/);assert.equal(Number(response.headers.get('content-length')),expected.length);
+   assert.deepEqual(new Uint8Array(await response.arrayBuffer()),expected);
+  }
+  const url=origin+base+path+'/resume-preview.pdf';
+  const ranged=await gateway(new Request(url,{headers:{Range:'bytes=0-4'}}),actor);assert.equal(ranged.status,206);assert.equal(ranged.headers.get('content-range'),'bytes 0-4/'+pdf.length);assert.equal(await ranged.text(),'%PDF-');
+  const suffix=await gateway(new Request(url,{headers:{Range:'bytes=-5'}}),actor);assert.equal(suffix.status,206);assert.equal(await suffix.text(),'%%EOF');
+  const invalid=await gateway(new Request(url,{headers:{Range:'bytes=999999-'}}),actor);assert.equal(invalid.status,416);
+  const head=await gateway(new Request(url,{method:'HEAD'}),actor);assert.equal(head.status,200);assert.equal(Number(head.headers.get('content-length')),pdf.length);assert.equal(await head.text(),'');
+  const wordRes=await get('/templates/cv-1/original.docx',actor);assert.ok(wordRes.headers.get('content-disposition').endsWith('Example-CV.docx"'));assert.deepEqual(new Uint8Array(await wordRes.arrayBuffer()),original);
+  const cover=await get(path+'/cover-letter.docx',actor);assert.equal(cover.status,200);assert.match(strFromU8(unzipSync(new Uint8Array(await cover.arrayBuffer()))['word/document.xml']),/Example &amp; &lt;text&gt;/);
+  const html=await(await get(path+'/cover-letter-print.html',actor)).text();assert.match(html,/Example &amp; &lt;text&gt;/);assert.doesNotMatch(html,/<text>/);
+  assert.equal(await(await get(path+'/email.txt',actor)).text(),'To: hello@example.test\r\nSubject: Example & test\r\n\r\nLine 1\r\nLine 2');
+  const files=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',actor)).arrayBuffer()));assert.deepEqual(files['resume.docx'],formatted);assert.deepEqual(files['resume.pdf'],pdf);assert.notEqual(files['cover-letter.docx'],undefined);assert.ok(!files['resume-draft.txt']);
+ }
+ for(const pathToFile of [path+'/resume.docx',path+'/resume.pdf',path+'/application-pack.zip',path+'/email.txt','/templates/cv-1/original.docx']){
+  assert.equal((await get(pathToFile,{...anonymous,repository:repo})).status,401);assert.equal((await get(pathToFile,{...other,repository:repo})).status,403);
+  assert.equal((await get(pathToFile+'?token=guess',a)).status,404);
+  assert.equal((await gateway(new Request(origin+base+pathToFile,{method:'POST'}),a)).status,405)
+ }
+ assert.equal((await get(path+'/resumeXpdf',a)).status,404);
+ assert.equal(mailto(d),'mailto:hello@example.test?subject=Example%20%26%20test&body=Line%201%0D%0ALine%202');
+ await service.apply({action:'save-job',id:row.id,revision:row.revision,data:{...row.data,draft:{...d,resume:'Changed'}}});
+ assert.equal((await get(path+'/resume.pdf',a)).status,409);
+ await service.apply({action:'delete-job',id:row.id,revision:row.revision+1});assert.equal((await get(path+'/resume.docx',a)).status,404);
+});
