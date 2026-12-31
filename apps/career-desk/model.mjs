@@ -7,14 +7,18 @@ const choice=(v,options,def)=>{if(v==null||v==='')return def;if(!options.include
 const date=v=>{v=str(v,40);if(v&&(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v))fail('Invalid date');return v};
 export const safeUrl=v=>{v=str(v,2048);if(!v)return '';let u;try{u=new URL(v)}catch{fail('Use a valid HTTPS link')};if(u.protocol!=='https:'||u.username||u.password)fail('Use a valid HTTPS link');return u.href};
 export const canonicalUrl=v=>{if(!v)return null;const u=new URL(v);u.hash='';for(const k of [...u.searchParams.keys()])if(/^utm_|^(trk|trackingId|ref|source)$/i.test(k))u.searchParams.delete(k);u.searchParams.sort();return u.href.replace(/\/$/,'')};
-export const emptyProfile={name:'',headline:'',summary:'',roles:[],locations:[],seniority:[],industries:[],workMode:[],workAuthorization:'',salary:'',targetCompanies:[],excludedCompanies:[],schedule:'09:00',timezone:'Asia/Dubai',evidence:[],resumes:[]};
+export const emptyProfile={linkedinUrl:'',onboarded:false,dailyDiscovery:true,name:'',headline:'',summary:'',roles:[],locations:[],seniority:[],industries:[],workMode:[],workAuthorization:'',salary:'',targetCompanies:[],excludedCompanies:[],schedule:'09:00',timezone:'Asia/Dubai',evidence:[],resumes:[]};
 const identifier=v=>{v=str(v,80);if(!/^[a-zA-Z0-9_-]{1,80}$/.test(v))fail('Invalid identifier');return v};
 export function profile(v={}){
  const schedule=str(v.schedule,5)||'09:00',timezone=str(v.timezone,80)||'Asia/Dubai';if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(schedule))fail('Use a 24-hour time');try{new Intl.DateTimeFormat('en',{timeZone:timezone})}catch{fail('Invalid timezone')}
  const evidence=arr(v.evidence,100).map(x=>({id:identifier(x.id),claim:str(x.claim,3000),source:str(x.source,500),verified:x.verified===true}));if(evidence.some(x=>!x.claim||!x.source)||new Set(evidence.map(x=>x.id)).size!==evidence.length)fail('Evidence needs unique IDs, claims and sources');
  const resumes=arr(v.resumes,15).map(x=>({id:identifier(x.id),name:str(x.name,200),text:str(x.text,22000)}));if(resumes.some(x=>!x.name||!x.text)||new Set(resumes.map(x=>x.id)).size!==resumes.length)fail('Resume variants need unique IDs, names and text');
- return {name:str(v.name,150),headline:str(v.headline,250),summary:str(v.summary,5000),roles:strings(v.roles),locations:strings(v.locations),seniority:strings(v.seniority),industries:strings(v.industries),workMode:strings(v.workMode),workAuthorization:str(v.workAuthorization,500),salary:str(v.salary,200),targetCompanies:strings(v.targetCompanies),excludedCompanies:strings(v.excludedCompanies),schedule,timezone,evidence,resumes};
+ const linkedinUrl=safeUrl(v.linkedinUrl);if(linkedinUrl){const u=new URL(linkedinUrl);if(!['www.linkedin.com','linkedin.com'].includes(u.hostname)||!/^\/in\/[^/]+\/?$/.test(u.pathname))fail('Use a LinkedIn profile URL');u.search='';u.hash=''}
+ const onboarded=v.onboarded===true||(v.onboarded==null&&Boolean((v.summary||v.linkedinUrl||resumes.length)&&v.roles?.length&&v.locations?.length));
+ return {linkedinUrl:linkedinUrl?new URL(linkedinUrl).origin+new URL(linkedinUrl).pathname:'',onboarded,dailyDiscovery:v.dailyDiscovery!==false,name:str(v.name,150),headline:str(v.headline,250),summary:str(v.summary,5000),roles:strings(v.roles),locations:strings(v.locations),seniority:strings(v.seniority),industries:strings(v.industries),workMode:strings(v.workMode),workAuthorization:str(v.workAuthorization,500),salary:str(v.salary,200),targetCompanies:strings(v.targetCompanies),excludedCompanies:strings(v.excludedCompanies),schedule,timezone,evidence,resumes};
 }
+export const hasProfileInput=p=>Boolean(p.summary?.trim()||p.linkedinUrl||p.resumes?.some(r=>r.text?.trim()));
+export const profileReady=p=>p.onboarded===true&&hasProfileInput(p)&&p.roles.length>0&&p.locations.length>0;
 export const statuses=['For review','Shortlisted','Draft ready','Applied','Rejected','Archived'];
 export function opportunity(v={},p=emptyProfile){
  const title=str(v.title,250),company=str(v.company,200),url=safeUrl(v.url),jd=str(v.jd,25000);
@@ -28,7 +32,7 @@ export function opportunity(v={},p=emptyProfile){
  if(sourceStatus==='open'&&(!url||!checkedAt))fail('An open vacancy needs a verified source URL and checked date');
  const draft=v.draft?{resume:str(v.draft.resume,22000),cover:str(v.draft.cover,15000),email:str(v.draft.email,12000),subject:str(v.draft.subject,300).replace(/[\r\n]/g,' '),recipient:str(v.draft.recipient,254),evidenceIds:strings(v.draft.evidenceIds,100,80)}:null;
  if(draft?.recipient&&!/^[^\s@,;?&<>]+@[^\s@,;?&<>]+\.[^\s@,;?&<>]+$/.test(draft.recipient))fail('Enter one valid recipient email');
- return {title,company,location:str(v.location,200),roleTrack:str(v.roleTrack,200),seniority:str(v.seniority,100),url,externalId:str(v.externalId,200),jd,postedAt:date(v.postedAt),checkedAt,sourceStatus,source:choice(v.source,['daily','company','manual'],'manual'),status:choice(v.status,statuses,'For review'),tags:strings(v.tags,20,70),requirements,rationale:str(v.rationale,6000),contactName:str(v.contactName,150),draft};
+ return {title,company,researchPriority:choice(v.researchPriority,['promising','possible','stretch','unrated'],'unrated'),location:str(v.location,200),roleTrack:str(v.roleTrack,200),seniority:str(v.seniority,100),url,externalId:str(v.externalId,200),jd,postedAt:date(v.postedAt),checkedAt,sourceStatus,source:choice(v.source,['daily','company','manual'],'manual'),status:choice(v.status,statuses,'For review'),tags:strings(v.tags,20,70),requirements,rationale:str(v.rationale,6000),contactName:str(v.contactName,150),draft};
 }
 export function fit(job,p=emptyProfile){
  const j=opportunity(job,p),required=j.requirements.filter(r=>r.kind==='required'),preferred=j.requirements.filter(r=>r.kind==='preferred'),met=required.filter(r=>r.state==='met').length,unknown=required.filter(r=>r.state==='unknown').length,gaps=required.filter(r=>r.state==='gap').length;
@@ -42,3 +46,51 @@ export function dedupKey(j){return canonicalUrl(j.url)||externalKey(j)}
 export function dedupKeys(j){return [...new Set([dedupKey(j),externalKey(j)].filter(Boolean))]}
 export function taskBundle(p,jobs=[],intent={}){return {schema:1,type:'career-desk-task',instructions:['Search current public employer listings and permitted feeds. Do not log in, scrape restricted sites, contact employers, or submit applications.','Use role tracks, location and preferences; check every stated eligibility criterion and posting recency. Verify live source URL and date, exclude closed jobs, and deduplicate by canonical URL AND employer job ID.','Separate required and preferred criteria; link each met requirement to verified evidence IDs. Unknowns remain unknown. Never fabricate skills, titles, certificates, dates or metrics.','Return at most 5–10 strongest verified opportunities; fewer if no good fits. Use the career-desk-results JSON format.','For selected roles only, draft CV, cover letter and email from verified facts. Candidate reviews before sending.'],profile:p,existing:jobs.map(({title,company,url,externalId,status})=>({title,company,url,externalId,status})),intent}}
 export function mailto(d){return 'mailto:'+encodeURIComponent(d.recipient||'')+'?subject='+encodeURIComponent(d.subject||'')+'&body='+encodeURIComponent(d.email||'')}
+
+export function discoveryRank(job,p){
+ const f=fit(job,p),j=opportunity(job,p);
+ const active=j.sourceStatus==='open'&&j.checkedAt&&Date.now()-Date.parse(j.checkedAt)<=7*86400000&&!p.excludedCompanies.some(c=>c.toLowerCase()===j.company.toLowerCase());
+ return {active:!!active,confirmed:f.eligible,priority:active?({promising:3,possible:2,stretch:1,unrated:0}[j.researchPriority]??0):-1,label:f.eligible?'Evidence matched':!active?f.label:({promising:'Promising · review',possible:'Possible match',stretch:'Stretch · review',unrated:'Review required'}[j.researchPriority])};
+}
+export function suggestRoleTracks(p){
+ const text=[p.headline,p.summary,...(p.resumes||[]).map(r=>r.name+' '+r.text.slice(0,10000))].join(' ').toLowerCase();
+ const tracks=[
+ ['Programme & project delivery',/programme|program manager|project manager|delivery manager|delivery lead|project delivery|transformation/g],
+ ['Solution consulting & client engagement',/consultant|consulting|client engagement|pre.sales|customer success|account manager|solution architect/g],
+ ['Data, analytics & AI',/business intelligence|data analytics|data engineer|data science|machine learning|generative ai|aiops|data platform/g],
+ ['Enterprise platforms & automation',/observability|site reliability|devops|platform engineer|automation|infrastructure|cloud engineering/g],
+ ['Product management',/product manager|product owner|product strategy|product management/g],
+ ['Software engineering',/software engineer|software developer|front.end|back.end|full.stack|application developer/g],
+ ['Design & user experience',/ux designer|ui designer|product design|graphic design|user experience/g],
+ ['Finance & accounting',/accountant|financial analyst|finance manager|financial reporting|audit manager/g],
+ ['Operations & supply chain',/supply chain|logistics manager|operations manager|procurement|warehouse/g],
+ ['Sales & business development',/sales manager|business development|account executive|sales director|quota/g],
+ ['Marketing & communications',/marketing manager|digital marketing|communications|brand manager|content strategy/g],
+ ['Human resources & talent',/human resources|hr manager|talent acquisition|recruiter|people operations/g],
+ ['Education & training',/teacher|educator|instructional design|trainer|lecturer/g],
+ ['Healthcare & clinical operations',/nurse|clinical|physician|healthcare administration|medical officer/g],
+ ['Legal & compliance',/lawyer|legal counsel|compliance officer|risk manager|regulatory compliance/g]
+ ];
+ return tracks.map(([label,re])=>({label,count:(text.match(re)||[]).length})).filter(x=>x.count).sort((a,b)=>b.count-a.count).slice(0,4).map(x=>x.label);
+}
+export const emptyDiscovery={state:'idle',runId:'',mode:'daily',intent:{},requestedAt:'',startedAt:'',completedAt:'',lastDailyAt:'',profileRevision:0,newCount:0,duplicateCount:0,sourceCount:0,note:'',analysis:null};
+export function discoveryIntent(v={}){
+ const mode=choice(v.mode,['daily','company','specific','profile'],'daily');
+ const companies=strings(v.companies,10,120),locations=strings(v.locations,30,150),roles=strings(v.roles,30,150),url=safeUrl(v.url),jd=str(v.jd,25000);
+ if(mode==='company'&&!companies.length)fail('Enter at least one company');
+ if(mode==='specific'&&!url&&!jd)fail('Provide a job URL or description');
+ return {mode,companies,locations,roles,url,jd};
+}
+export function discoveryAnalysis(v={}){
+ const summary=str(v.summary,5000),roles=strings(v.roles,12,150),headline=str(v.headline,250);
+ if(!summary||!roles.length)fail('Profile analysis needs accessible professional detail and suggested roles');
+ return {summary,roles,headline};
+}
+export function discoveryResults(v={},p=emptyProfile,mode='daily'){
+ const jobs=arr(v.opportunities,10).map(j=>opportunity({...j,draft:null,status:'For review',source:mode==='company'?'company':mode==='specific'?'manual':'daily'},p));
+ if(mode!=='specific'&&jobs.some(j=>j.sourceStatus!=='open'||!j.checkedAt||Date.now()-Date.parse(j.checkedAt)>7*86400000))fail('Discovery results require recently checked open sources');
+ const sourceCount=v.sourceCount;if(!Number.isInteger(sourceCount)||sourceCount<0||sourceCount>10000)fail('Provide the number of sources checked');
+ if(jobs.length&&sourceCount===0)fail('Record at least one checked source');
+ if(!jobs.length&&sourceCount===0)fail('A completed search requires at least one checked source; report a blocker instead');
+ return {jobs,sourceCount,note:str(v.note,1000)};
+}

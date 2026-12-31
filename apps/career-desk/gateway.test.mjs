@@ -8,7 +8,7 @@ const post=(data,a=auth,from=origin)=>gateway(new Request(origin+base+'/api',{me
 const evidence={id:'claim-1',claim:'Led a synthetic delivery project.',source:'Fictional CV',verified:true};
 const job={title:'Synthetic delivery lead',company:'Example employer',location:'Abu Dhabi',url:'https://example.test/jobs/123?utm_source=test',jd:'A fictional opportunity.',checkedAt:new Date().toISOString().slice(0,10),sourceStatus:'open',requirements:[{text:'Delivery leadership',kind:'required',state:'met',evidenceIds:['claim-1']}]};
 test('two independently authenticated accounts only; ACL is fail closed',async()=>{
- for(const path of ['', '/api','/app.css','/app.js']){assert.equal((await get(path)).status,200);assert.equal((await get(path,candidate)).status,200);assert.equal((await get(path,other)).status,403);assert.equal((await get(path,anonymous)).status,path===''?303:401);assert.equal((await get(path,{...auth,collaboratorEmail:''})).status,503)}
+ for(const path of ['', '/api','/app.css','/app.js','/pdf.mjs','/pdf.worker.mjs']){assert.equal((await get(path)).status,200);assert.equal((await get(path,candidate)).status,200);assert.equal((await get(path,other)).status,403);assert.equal((await get(path,anonymous)).status,path===''?303:401);assert.equal((await get(path,{...auth,collaboratorEmail:''})).status,503)}
  assert.equal((await get('/api',{...auth,collaboratorEmail:ownerEmail})).status,503);
  assert.equal((await get('/api',{...auth,user:{email:collaboratorEmail}})).status,403,'collaborator cannot authenticate via team identity');
  assert.equal((await get('/api',{...candidate,identityUser:{...candidate.identityUser,confirmedAt:undefined}})).status,403,'unconfirmed or offline-claim fallback identity denied');
@@ -69,4 +69,35 @@ test('SQLite adapter exercises actual schema, CAS and both duplicate constraints
  const u=await s.apply({action:'save-job',id:r.id,revision:1,data:{...r.data,status:'Shortlisted'}});
  assert.equal(u.revision,2);await assert.rejects(s.apply({action:'delete-job',id:r.id,revision:1}),/changed elsewhere/);
  await s.apply({action:'delete-job',id:r.id,revision:2});assert.equal((await s.list()).records.length,0);db.close();
+});
+
+test('onboarding accepts any single source without inventing roles, suggests CV-based tracks',async()=>{
+ const {hasProfileInput,profileReady,suggestRoleTracks,discoveryRank}=await import('./model.mjs');
+ for(const data of [{linkedinUrl:'https://www.linkedin.com/in/example/?trk=x'},{summary:'Enterprise observability solution consultant'},{resumes:[{id:'cv',name:'Resume',text:'Senior BI and analytics delivery manager'}]}])assert.equal(hasProfileInput(profile(data)),true);
+ assert.equal(hasProfileInput(profile({})),false);assert.equal(profileReady(profile({summary:'A summary'})),false);
+ assert.equal(profile({linkedinUrl:'https://www.linkedin.com/in/example/?trk=x'}).linkedinUrl,'https://www.linkedin.com/in/example/');
+ assert.throws(()=>profile({linkedinUrl:'https://example.test/in/other'}),/LinkedIn profile/);
+ assert.ok(suggestRoleTracks(profile({summary:'Enterprise observability and platform engineering; client engagement and data analytics'})).includes('Enterprise platforms & automation'));
+ assert.equal(profileReady(profile({summary:'A summary',roles:['Analyst'],locations:['Dubai'],onboarded:true})),true);
+ const p=profile({summary:'Project delivery',evidence:[{...evidence,verified:false}]});
+ assert.equal(discoveryRank({...job,researchPriority:'promising'},p).label,'Promising · review');
+ assert.equal(fit(job,p).eligible,false);
+});
+test('authenticated discovery queue, owner-only worker, source verification, dedup, resume and profile analysis',async()=>{
+ const repo=new MemoryCareerRepository(),a={...auth,repository:repo},b={...candidate,repository:repo};
+ let r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},b);assert.equal(r.status,400);
+ await post({action:'save-profile',revision:0,data:{summary:'Synthetic delivery CV',roles:['Delivery'],locations:['UAE'],onboarded:true}},b);
+ r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},b);assert.equal(r.status,200);let d=await r.json();assert.equal(d.data.state,'queued');
+ assert.equal((await post({action:'start-discovery',revision:d.revision},b)).status,403);
+ r=await post({action:'start-discovery',revision:d.revision},a);assert.equal(r.status,200);d=await r.json();assert.equal(d.data.state,'running');
+ assert.equal((await post({action:'complete-discovery',revision:d.revision,runId:'wrong',data:{opportunities:[],sourceCount:1}},a)).status,409);
+ assert.equal((await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{opportunities:[{...job,sourceStatus:'unverified'}],sourceCount:1}},a)).status,400);
+ assert.equal((await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{opportunities:[job],sourceCount:1}},b)).status,403);
+ r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{opportunities:[{...job,researchPriority:'promising'},job],sourceCount:2}},a);assert.equal(r.status,200);d=await r.json();assert.equal(d.data.newCount,1);assert.equal(d.data.duplicateCount,1);assert.ok(d.data.lastDailyAt);
+ const result=await(await get('/api',a)).json();assert.equal(result.records.length,1);assert.equal(result.discovery.data.state,'completed');assert.equal(result.records[0].data.researchPriority,'promising');
+ assert.equal((await get('/api',{...anonymous,repository:repo})).status,401);
+ const row=await repo.get('profile');await post({action:'save-profile',revision:row.revision,data:{linkedinUrl:'https://www.linkedin.com/in/example/',onboarded:false}},b);
+ r=await post({action:'request-discovery',revision:d.revision,data:{mode:'profile'}},b);d=await r.json();assert.equal(d.data.mode,'profile');
+ d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
+ r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{analysis:{summary:'Public synthetic profile',roles:['Delivery'],headline:'Project manager'}}},a);assert.equal(r.status,200);assert.deepEqual((await r.json()).data.analysis.roles,['Delivery']);
 });
