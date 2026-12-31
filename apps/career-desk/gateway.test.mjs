@@ -148,3 +148,27 @@ test('active scope retains reviewable jobs and excludes historical and closed ro
  assert.equal(isActiveOpportunity({...job,status:'For review',sourceStatus:'unverified'},preferences),true);
  assert.equal(isActiveOpportunity({...job,status:'For review',company:'EXAMPLE EXCLUDED'},preferences),false);
 });
+
+test('private original template and formatted exports retain source styles and reject stale work',async()=>{
+ const {CareerService}=await import('./service.mjs'),{encode,signature}=await import('./resume-assets.mjs');
+ const repo=new MemoryCareerRepository(),s=new CareerService(repo);
+ const word=(value,style='original')=>encode(zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles>'+style+'</styles>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:spacing w:after="10"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>'+value+'</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>'}));
+ const src=word('Candidate source'),out=word('Tailored source'),pdf=encode(new TextEncoder().encode('%PDF-1.4\nSynthetic PDF test\n%%EOF'));
+ const variant={id:'cv1',name:'Fictional CV',text:'Fictional experience only'};await s.apply({action:'save-profile',revision:0,data:{...emptyProfile,name:'Example',resumes:[variant]}});
+ const t=await s.apply({action:'save-template',id:'cv1',revision:0,data:{name:'source.docx',docx:src}});
+ assert.equal(t.name,'source.docx');assert.ok(t.templateHash);assert.equal('docx' in t,false);
+ assert.equal((await s.apply({action:'get-template',id:'cv1',revision:0})).data.docx,src);
+ await assert.rejects(s.apply({action:'save-template',id:'cv1',revision:0,data:{name:'other.docx',docx:src}}),/Template changed/);
+ const draft={resume:'Fictional tailored text',resumeVariantId:'cv1',cover:'Cover',email:'Email',subject:'Application',recipient:'',evidenceIds:[]};
+ const row=await s.apply({action:'save-job',revision:0,data:{...job,draft}}),draftHash=await signature(draft);
+ const command={action:'save-formatted-resume',id:row.id,revision:row.revision,data:{draftHash,templateHash:t.templateHash,docx:out,pdf}};
+ await assert.rejects(s.apply(command,{worker:false}),/Only the private worker/);
+ await assert.rejects(s.apply({...command,data:{...command.data,docx:word('Tailored','changed styles')}}),/Original styling/);
+ const saved=await s.apply(command);assert.ok(saved.docxHash&&saved.pdfHash);assert.equal('pdf' in saved,false);
+ assert.equal((await s.apply({action:'get-formatted-resume',id:row.id,revision:0})).data.pdf,pdf);
+ const feed=await s.list();assert.equal(feed.records[0].draftHash,draftHash);assert.equal(feed.assets.length,2);assert.ok(feed.assets.every(a=>!('docx' in a)&&!('pdf' in a)));assert.doesNotMatch(JSON.stringify(feed),new RegExp(src.slice(0,70)));
+ const edited=await s.apply({action:'save-job',id:row.id,revision:row.revision,data:{...row.data,draft:{...draft,resume:'Changed'}}});
+ await assert.rejects(s.apply({action:'get-formatted-resume',id:row.id,revision:0}),/not ready/);await assert.rejects(s.apply(command),/Draft or template changed/);
+ await s.apply({action:'delete-job',id:row.id,revision:edited.revision});assert.equal((await s.list()).assets.length,1);
+ await s.apply({action:'remove-template',id:'cv1',revision:t.revision});assert.equal((await s.list()).assets.length,0);
+});
