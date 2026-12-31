@@ -30,7 +30,7 @@ export function opportunity(v={},p=emptyProfile){
  for(const r of requirements)if(r.state==='met'&&(!r.evidenceIds.length||r.evidenceIds.some(id=>!confirmed.has(id))))r.state='unknown';
  const sourceStatus=choice(v.sourceStatus,['unverified','open','closed'],'unverified'),checkedAt=date(v.checkedAt);
  if(sourceStatus==='open'&&(!url||!checkedAt))fail('An open vacancy needs a verified source URL and checked date');
- const draft=v.draft?{resume:str(v.draft.resume,22000),cover:str(v.draft.cover,15000),email:str(v.draft.email,12000),subject:str(v.draft.subject,300).replace(/[\r\n]/g,' '),recipient:str(v.draft.recipient,254),evidenceIds:strings(v.draft.evidenceIds,100,80)}:null;
+ const draft=v.draft?{resume:str(v.draft.resume,22000),cover:str(v.draft.cover,15000),email:str(v.draft.email,12000),subject:str(v.draft.subject,300).replace(/[\r\n]/g,' '),recipient:str(v.draft.recipient,254),evidenceIds:strings(v.draft.evidenceIds,100,80),resumeVariantId:str(v.draft.resumeVariantId,80)}:null;
  if(draft?.recipient&&!/^[^\s@,;?&<>]+@[^\s@,;?&<>]+\.[^\s@,;?&<>]+$/.test(draft.recipient))fail('Enter one valid recipient email');
  return {title,company,researchPriority:choice(v.researchPriority,['promising','possible','stretch','unrated'],'unrated'),location:str(v.location,200),roleTrack:str(v.roleTrack,200),seniority:str(v.seniority,100),url,externalId:str(v.externalId,200),jd,postedAt:date(v.postedAt),checkedAt,sourceStatus,source:choice(v.source,['daily','company','manual'],'manual'),status:choice(v.status,statuses,'For review'),tags:strings(v.tags,20,70),requirements,rationale:str(v.rationale,6000),contactName:str(v.contactName,150),draft};
 }
@@ -40,6 +40,14 @@ export function fit(job,p=emptyProfile){
  const stale=j.checkedAt&&(Date.now()-Date.parse(j.checkedAt)>7*86400000||Date.parse(j.checkedAt)>Date.now()+86400000);
  const eligible=j.sourceStatus==='open'&&!stale&&!excluded&&required.length>0&&gaps===0&&unknown===0;
  return {eligible,met,unknown,gaps,required:required.length,preferredMet:preferred.filter(r=>r.state==='met').length,label:excluded?'Excluded company':j.sourceStatus!=='open'?'Source '+j.sourceStatus:stale?'Source recheck required':gaps?'Requirement gaps':unknown||!required.length?'Needs verification':'Evidence matched'};
+}
+// CV evidence coverage includes explicitly associated, not-yet-confirmed
+// context; it is not a prediction of employability or eligibility.
+export function matchCoverage(job,p=emptyProfile){
+ const j=opportunity(job,p),f=fit(j,p),known=new Set(p.evidence.map(e=>e.id));
+ const linked=j.requirements.filter(r=>r.kind==='required'&&r.state==='unknown'&&r.evidenceIds.some(id=>known.has(id))).length;
+ const covered=f.met+linked,reviewed=covered+f.gaps;
+ return {...f,linked,covered,percent:f.required&&reviewed?Math.round(100*covered/f.required):null};
 }
 export function externalKey(j){return j.externalId?j.company.normalize('NFKC').toLowerCase().trim()+'|'+j.externalId.toLowerCase().trim():null}
 export function dedupKey(j){return canonicalUrl(j.url)||externalKey(j)}
@@ -75,10 +83,15 @@ export function suggestRoleTracks(p){
 }
 export const emptyDiscovery={state:'idle',runId:'',mode:'daily',intent:{},requestedAt:'',startedAt:'',completedAt:'',lastDailyAt:'',profileRevision:0,newCount:0,duplicateCount:0,sourceCount:0,note:'',analysis:null};
 export function discoveryIntent(v={}){
- const mode=choice(v.mode,['daily','company','specific','profile'],'daily');
+ const mode=choice(v.mode,['daily','company','specific','profile','tailor'],'daily');
  const companies=strings(v.companies,10,120),locations=strings(v.locations,30,150),roles=strings(v.roles,30,150),url=safeUrl(v.url),jd=str(v.jd,25000);
  if(mode==='company'&&!companies.length)fail('Enter at least one company');
  if(mode==='specific'&&!url&&!jd)fail('Provide a job URL or description');
+ if(mode==='tailor'){
+  const opportunityId=str(v.opportunityId,36);
+  if(!/^[a-f0-9-]{36}$/.test(opportunityId))fail('Select an opportunity');
+  return {mode,opportunityId};
+ }
  return {mode,companies,locations,roles,url,jd};
 }
 export function discoveryAnalysis(v={}){
@@ -93,4 +106,14 @@ export function discoveryResults(v={},p=emptyProfile,mode='daily'){
  if(jobs.length&&sourceCount===0)fail('Record at least one checked source');
  if(!jobs.length&&sourceCount===0)fail('A completed search requires at least one checked source; report a blocker instead');
  return {jobs,sourceCount,note:str(v.note,1000)};
+}
+
+export function preparedDraft(v,p,job){
+ const draft=opportunity({...job,draft:v},p).draft;
+ if(!draft?.resume||!draft.cover||!draft.email||!draft.subject)fail('Prepare a résumé, cover letter and email draft');
+ if(draft.recipient)fail('Leave recipient blank until the candidate verifies it');
+ if(p.resumes.length&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('Select an existing CV variant');
+ if(draft.resumeVariantId&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('CV variant not found');
+ if(draft.evidenceIds.some(id=>!p.evidence.some(e=>e.id===id&&e.verified)))fail('Draft evidence must be candidate-confirmed');
+ return draft;
 }

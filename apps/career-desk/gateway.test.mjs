@@ -101,3 +101,41 @@ test('authenticated discovery queue, owner-only worker, source verification, ded
  d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
  r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{analysis:{summary:'Public synthetic profile',roles:['Delivery'],headline:'Project manager'}}},a);assert.equal(r.status,200);assert.deepEqual((await r.json()).data.analysis.roles,['Delivery']);
 });
+
+test('CV coverage separates confirmed, CV-linked, gaps and unknown criteria',async()=>{
+ const {matchCoverage}=await import('./model.mjs');
+ const p=profile({evidence:[evidence,{id:'unconfirmed',claim:'CV mentions data engineering',source:'CV',verified:false}]});
+ const input={...job,requirements:[...job.requirements,{text:'Data engineering',kind:'required',state:'unknown',evidenceIds:['unconfirmed']},{text:'Specialized certification',kind:'required',state:'gap',evidenceIds:['unconfirmed']},{text:'Another requirement',kind:'required',state:'unknown',evidenceIds:['missing']},{text:'Nice to have',kind:'preferred',state:'unknown',evidenceIds:['unconfirmed']}]};
+ const f=matchCoverage(input,p);assert.equal(f.percent,50);assert.equal(f.met,1);assert.equal(f.linked,1);assert.equal(f.gaps,1);assert.equal(f.unknown,2);assert.equal(f.eligible,false);
+ assert.equal(matchCoverage({...job,requirements:[]},p).percent,null);
+ assert.equal(matchCoverage({...job,requirements:[{text:'Undocumented',kind:'required',state:'unknown',evidenceIds:[]}]},p).percent,null);
+});
+
+test('application preparation is queued by candidate, owner completes only selected job and preserves existing work',async()=>{
+ const repo=new MemoryCareerRepository(),a={...auth,repository:repo},b={...candidate,repository:repo};
+ const p={summary:'Synthetic candidate',roles:['Delivery'],locations:['UAE'],onboarded:true,evidence:[evidence,{id:'u',claim:'Unconfirmed',source:'CV',verified:false}],resumes:[{id:'cv-1',name:'Delivery CV',text:'Synthetic delivery experience'}]};
+ await post({action:'save-profile',revision:0,data:p},b);
+ const row=await(await post({action:'save-job',revision:0,data:job},b)).json();
+ const otherRow=await(await post({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/456'}},b)).json();
+ const draft={resume:'Synthetic CV',cover:'Synthetic cover',email:'Synthetic email',subject:'Application',recipient:'',resumeVariantId:'cv-1',evidenceIds:['claim-1']};
+ assert.equal((await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:'bad'}},b)).status,400);
+ let d=await(await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:row.id}},b)).json();
+ assert.equal(d.data.state,'queued');assert.equal(d.data.mode,'tailor');assert.equal(d.data.opportunityRevision,row.revision);
+ assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'daily'}},b)).status,409);
+ assert.equal((await post({action:'start-discovery',revision:d.revision},b)).status,403);
+ d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
+ const complete=(v,actor=a)=>post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{draft:v}},actor);
+ assert.equal((await complete(draft,b)).status,403);
+ assert.equal((await complete({...draft,resumeVariantId:'missing'})).status,400);
+ assert.equal((await complete({...draft,evidenceIds:['u']})).status,400);
+ assert.equal((await complete({...draft,recipient:'someone@example.test'})).status,400);
+ assert.equal((await complete({...draft,cover:''})).status,400);
+ let response=await complete(draft);assert.equal(response.status,200);d=await response.json();assert.equal(d.data.state,'completed');assert.equal(d.data.lastDailyAt,'');
+ assert.equal((await repo.get(row.id)).data.draft.resumeVariantId,'cv-1');assert.equal((await repo.get(row.id)).data.status,'Draft ready');assert.equal((await repo.get(otherRow.id)).data.draft,null);
+ assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:row.id}},b)).status,409);
+ d=await(await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:otherRow.id}},b)).json();
+ d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
+ await post({action:'save-job',id:otherRow.id,revision:otherRow.revision,data:{...otherRow.data,rationale:'Candidate edit'}},b);
+ assert.equal((await complete(draft)).status,409);assert.equal((await repo.get(otherRow.id)).data.rationale,'Candidate edit');assert.equal((await repo.get(otherRow.id)).data.draft,null);
+ response=await post({action:'fail-discovery',revision:d.revision,runId:d.data.runId,data:{note:'Opportunity changed'}},a);assert.equal(response.status,200);
+});

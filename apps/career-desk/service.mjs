@@ -1,4 +1,4 @@
-import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis} from './model.mjs';
+import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis,preparedDraft} from './model.mjs';
 const validId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
 const stateRecord=()=>({id:'discovery',kind:'profile',revision:0,data:{...emptyDiscovery}});
 const active=s=>s.state==='queued'||(s.state==='running'&&Date.now()-Date.parse(s.startedAt)<60*60*1000);
@@ -18,7 +18,15 @@ export class CareerService{
   if(c.action==='request-discovery'){
    const intent=discoveryIntent(c.data);if(intent.mode==='profile'?!hasProfileInput(p):!profileReady(p))throw new DeskError('Complete your profile and search preferences first');
    if(active(old)&&old.profileRevision===(stored?.revision??0)){if(JSON.stringify(old.intent)===JSON.stringify(intent))return s;throw new DeskError('A search is already pending. Wait for it to finish.',409)}
-   return this.saveState(s,{...old,state:'queued',runId:crypto.randomUUID(),mode:intent.mode,intent,requestedAt:now,startedAt:'',completedAt:'',profileRevision:stored?.revision??0,newCount:0,duplicateCount:0,sourceCount:0,note:'',analysis:null},now)
+   let opportunityRevision=null;
+   if(intent.mode==='tailor'){
+    const row=await this.repository.get(intent.opportunityId);
+    if(row?.kind!=='opportunity')throw new DeskError('Opportunity not found',404);
+    if(row.data.draft)throw new DeskError('An application draft already exists. Edit it instead.',409);
+    if(!p.resumes.length&&!p.summary&&!p.evidence.some(e=>e.verified))throw new DeskError('Add a CV or professional summary before preparing an application');
+    opportunityRevision=row.revision;
+   }
+   return this.saveState(s,{...old,state:'queued',runId:crypto.randomUUID(),mode:intent.mode,intent,requestedAt:now,startedAt:'',completedAt:'',profileRevision:stored?.revision??0,opportunityRevision,newCount:0,duplicateCount:0,sourceCount:0,note:'',analysis:null},now)
   }
   if(!worker)throw new DeskError('Only the authorized discovery worker can update search status',403);
   if(c.action==='start-discovery'){
@@ -26,13 +34,25 @@ export class CareerService{
    const intent=old.state==='queued'?old.intent:discoveryIntent(c.data??{mode:'daily'});
    if(intent.mode==='profile'?!hasProfileInput(p):!profileReady(p))throw new DeskError('Profile is not ready');
    if(old.state!=='queued'&&intent.mode!=='daily')throw new DeskError('No queued request');
+   if(intent.mode==='tailor'){
+    if(old.profileRevision!==(stored?.revision??0))throw new DeskError('Profile changed. Request preparation again.',409);
+    const row=await this.repository.get(intent.opportunityId);
+    if(row?.kind!=='opportunity'||row.revision!==old.opportunityRevision||row.data.draft)throw new DeskError('Opportunity changed. Request preparation again.',409);
+   }
    if(old.state!=='queued'&&!p.dailyDiscovery)throw new DeskError('Daily discovery is disabled');
    return this.saveState(s,{...old,state:'running',runId:old.state==='queued'?old.runId:crypto.randomUUID(),mode:intent.mode,intent,requestedAt:old.state==='queued'?old.requestedAt:now,startedAt:now,completedAt:'',profileRevision:stored?.revision??0,newCount:0,duplicateCount:0,sourceCount:0,note:'',analysis:null},now)
   }
-  if(old.state!=='running'||c.runId!==old.runId)throw new DeskError('No matching active search',409);
+  if((old.state!=='running'&&!(c.action==='fail-discovery'&&old.state==='queued'))||c.runId!==old.runId)throw new DeskError('No matching active search',409);
   if(c.action==='fail-discovery'){const note=typeof c.data?.note==='string'?c.data.note.trim().slice(0,1000):'';if(!note)throw new DeskError('Provide a short blocker');return this.saveState(s,{...old,state:'failed',completedAt:now,note},now)}
   if(old.profileRevision!==(stored?.revision??0))throw new DeskError('Profile changed during search. Report the blocker and request a fresh search.',409);
   if(old.mode==='profile')return this.saveState(s,{...old,state:'completed',completedAt:now,analysis:discoveryAnalysis(c.data?.analysis),note:'Profile reviewed. Confirm your search preferences.'},now);
+  if(old.mode==='tailor'){
+   const row=await this.repository.get(old.intent.opportunityId);
+   if(row?.kind!=='opportunity'||row.revision!==old.opportunityRevision||row.data.draft)throw new DeskError('Opportunity changed. Existing edits were preserved.',409);
+   const draft=preparedDraft(c.data?.draft,p,row.data),data=opportunity({...row.data,draft,status:row.data.status==='For review'||row.data.status==='Shortlisted'?'Draft ready':row.data.status},p);
+   await this.repository.save({id:row.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},row.revision);
+   return this.saveState(s,{...old,state:'completed',completedAt:now,note:'Application draft ready for your review.'},now)
+  }
   const {jobs,sourceCount,note}=discoveryResults(c.data,p,old.mode),records=await this.all(),keys=new Map();for(const r of records)for(const k of dedupKeys(r.data))keys.set(k,r);
   let newCount=0,duplicateCount=0;
   for(const j of jobs){
