@@ -6,7 +6,7 @@ import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets
 import {emptyProfile,profile,fit,matchCoverage,requirementCredit,opportunity,dedupKeys,statuses,taskBundle,mailto,emptyDiscovery,profileReady,hasProfileInput,suggestRoleTracks,discoveryRank,isActiveOpportunity} from './model.mjs';
 import {readCv,readDocxParagraphs} from './cv.mjs';
 import {buildComparison} from './resume-comparison.mjs';
-import {verifiedPdf,canSharePdf,sharePdf,renderPdf} from './pdf-sharing.mjs';
+import {verifiedPdf,canSharePdf,sharePdf,renderPdf,privateDownload} from './pdf-sharing.mjs';
 import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,hash,templateId,packId} from './resume-assets.mjs';
 import {COVER_TEMPLATE,coverPackId,coverSignature,coverPending,coverStyle,coverStyleName} from './cover-letter.mjs';
 const BASE='/tools/career-desk',$=id=>document.getElementById(id),node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};
@@ -73,10 +73,16 @@ async function fileBase64(file,limit){if(!file||file.size<1||file.size>limit)thr
 async function attachTemplate(cv,file){const data={name:file.name,docx:await fileBase64(file,MAX_TEMPLATE)},a=await api({action:'save-template',id:cv.id,revision:templateFor(cv.id)?.revision??0,data});assets.set(a.id,a);return a}
 async function persistPendingTemplates(){for(const cv of p.data.resumes){const file=pendingTemplates.get(cv.id);if(file){try{await attachTemplate(cv,file);pendingTemplates.delete(cv.id)}catch{announce('CV text saved. Attach the editable Word source from Profile & preferences if needed.')}}}}
 function chooseTemplate(cv){const input=node('input');input.type='file';input.accept='.docx';input.hidden=true;document.body.append(input);input.onchange=async()=>{const f=input.files[0];input.remove();if(!f)return;try{await attachTemplate(cv,f);render();if($('reader').open)renderReader();announce('Editable source saved privately');}catch(e){announce(e.message)}};input.click()}
-const fileLink=(label,path,cls='',preview=false)=>{const a=node('a','file-action '+cls,label);a.href=scopedURL(BASE+'/'+path);if(preview){a.target='_blank';a.rel='noopener noreferrer'}else a.setAttribute('download','');return a};
+const fileLink=(label,path,cls='',preview=false)=>{const a=node('a','file-action '+cls,label);a.href=scopedURL(BASE+'/'+path);if(preview){a.target='_blank';a.rel='noopener noreferrer'}else{a.setAttribute('download','');a.dataset.mobileFile='true'}return a};
 const jobFile=(r,label,name,cls='',preview=false)=>fileLink(label,'documents/'+r.id+'/'+name,cls,preview);
 const originalLink=cv=>fileLink('Download original','templates/'+encodeURIComponent(cv.id)+'/original.docx');
-const compactAction=(el,kind,label,accessible)=>{el.classList.add('compact-file');el.replaceChildren();el.insertAdjacentHTML('beforeend',svg(kind));el.append(node('span','',label));el.setAttribute('aria-label',accessible);if(!el.disabled)el.title=accessible;return el};
+const mobileFiles=matchMedia('(max-width: 767px)');
+function fileActionLabel(el,kind,label,accessible){el.replaceChildren();el.insertAdjacentHTML('beforeend',svg(kind));el.append(node('span','',label));el.setAttribute('aria-label',accessible);if(!el.disabled)el.title=accessible}
+function syncFileAction(el){const {fileLabel,labelDesktop,labelMobile}=el.dataset;if(mobileFiles.matches)fileActionLabel(el,'share','Share '+fileLabel,labelMobile);else fileActionLabel(el,'download',fileLabel,labelDesktop)}
+const compactAction=(el,kind,label,accessible)=>{el.classList.add('compact-file');if(kind==='download'&&el.dataset.mobileFile){el.dataset.fileLabel=label;el.dataset.labelDesktop=accessible;el.dataset.labelMobile='Share '+accessible.replace(/^(Download|Export) /i,'');syncFileAction(el)}else fileActionLabel(el,kind,label,accessible);return el};
+const desktopDownload=el=>{el.classList.add('desktop-download');return el};
+mobileFiles.addEventListener('change',()=>{document.querySelectorAll('[data-file-label]').forEach(syncFileAction);syncGeneratedLabels()});
+
 // Only retain verified PDF bytes while the current Application Studio is open.
 // Prefetch on capable devices so a tap can invoke the native share sheet synchronously.
 const pdfEntries=new Map();let pdfSession=null;
@@ -106,11 +112,11 @@ async function nativeShare(entry,status){
 }
 function shareFromStudio(entry,trigger){
  const status=$('reader-status');
- if(entry.file&&canSharePdf(entry.file)){void nativeShare(entry,status).then(ok=>{if(!ok&&pdfEntries.get(entry.kind)===entry&&$('reader').open)openPdfPreview(entry,trigger)});return}
+ if(entry.file&&canSharePdf(entry.file)){void nativeShare(entry,status).then(ok=>{if(!ok&&pdfEntries.get(entry.kind)===entry&&$('reader').open)(mobileFiles.matches?openMobileShare({title:entry.label+' PDF',load:()=>loadPdf(entry),download:entry.download,trigger}):openPdfPreview(entry,trigger))});return}
  // Fetching can outlive Safari's user activation. Keep a real tap target once ready.
- void openPdfPreview(entry,trigger);
+ if(mobileFiles.matches)void openMobileShare({title:entry.label+' PDF',load:()=>loadPdf(entry),download:entry.download,trigger});else void openPdfPreview(entry,trigger);
 }
-document.addEventListener('click',e=>{const a=e.target.closest('a[data-pdf-preview]');if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;const entry=pdfEntries.get(a.dataset.pdfPreview);if(entry){e.preventDefault();void openPdfPreview(entry,a)}});
+document.addEventListener('click',e=>{const a=e.target.closest('a[data-pdf-preview]');if(mobileFiles.matches||!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;const entry=pdfEntries.get(a.dataset.pdfPreview);if(entry){e.preventDefault();void openPdfPreview(entry,a)}});
 async function openPdfPreview(entry,trigger){
  if(pdfSession)return;const abort=new AbortController(),session={entry,trigger,abort};pdfSession=session;
  const dialog=$('pdf-preview'),status=$('pdf-preview-status'),pages=$('pdf-preview-pages'),share=$('pdf-preview-share'),download=$('pdf-preview-download'),original=$('pdf-preview-original');
@@ -122,6 +128,29 @@ async function openPdfPreview(entry,trigger){
 }
 compactAction($('pdf-preview-share'),'share','Share','Share PDF from preview');$('pdf-preview-share').onclick=()=>{if(pdfSession)void nativeShare(pdfSession.entry,$('pdf-preview-status'))};
 compactAction($('pdf-preview-download'),'download','PDF','Download preview PDF');compactAction($('pdf-preview-original'),'preview','Open PDF','Open original PDF in a new tab');
+
+// Mobile share for all user-facing files. No duplicate download in the normal
+// toolbar; unsupported MIME/browser or expired activation has an explicit fallback.
+let mobileShareSession=null;
+function saveFile(file){const url=URL.createObjectURL(file),a=node('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function closeMobileShare(){const c=mobileShareSession;mobileShareSession=null;c?.abort.abort();$('mobile-share-go').disabled=true;$('mobile-share-save').hidden=true;if(c?.trigger?.isConnected)c.trigger.focus({preventScroll:true})}
+$('mobile-share-dialog').addEventListener('close',()=>{if(!$('mobile-share-dialog').open)closeMobileShare()});
+async function offerShare(c){if(mobileShareSession!==c||!c.file||c.sharing)return;c.sharing=true;const status=$('mobile-share-status'),go=$('mobile-share-go');go.disabled=true;try{await sharePdf(c.file);if(mobileShareSession===c)$('mobile-share-dialog').close()}catch(e){if(mobileShareSession!==c)return;if(e?.name==='AbortError')$('mobile-share-dialog').close();else{status.textContent='Sharing could not open. Try again or save the file.';$('mobile-share-save').hidden=false;go.disabled=false}}finally{c.sharing=false}}
+async function openMobileShare({title,load,download,trigger,file}){
+ if(mobileShareSession)return;const abort=new AbortController(),c={abort,trigger,download,file};mobileShareSession=c;
+ const dialog=$('mobile-share-dialog'),status=$('mobile-share-status'),go=$('mobile-share-go'),save=$('mobile-share-save');
+ $('mobile-share-title').textContent=title;status.textContent='Preparing file…';go.disabled=true;save.hidden=true;dialog.showModal();$('mobile-share-title').focus({preventScroll:true});
+ try{c.file=file||await load(abort.signal);if(mobileShareSession!==c||abort.signal.aborted)return;
+  if(canSharePdf(c.file)){go.disabled=false;status.textContent='Ready to share the actual file.';if(navigator.userActivation?.isActive)void offerShare(c)}
+  else{status.textContent='File sharing is unavailable in this browser. Save a copy instead.';save.hidden=false}
+ }catch{if(mobileShareSession===c){status.textContent='Could not prepare the file. Save a copy or try again.';save.hidden=!download}}
+}
+compactAction($('mobile-share-go'),'share','Share','Share prepared file');
+compactAction($('mobile-share-save'),'download','Save file','Save file');
+$('mobile-share-go').onclick=()=>{if(mobileShareSession)void offerShare(mobileShareSession)};
+$('mobile-share-save').onclick=()=>{const c=mobileShareSession;if(!c)return;if(c.download){const a=node('a');a.href=c.download;a.download='';document.body.append(a);a.click();a.remove()}else if(c.file)saveFile(c.file);$('mobile-share-dialog').close()};
+document.addEventListener('click',e=>{const a=e.target.closest('a[data-mobile-file]');if(!mobileFiles.matches||!a||a.classList.contains('desktop-download')||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();const path=a.getAttribute('href');void openMobileShare({title:a.dataset.labelMobile||'Share file',load:signal=>privateDownload(path,signal),download:path,trigger:a})});
+function syncGeneratedLabels(){for(const [id,label,desktop] of [['draft-task','tailoring task','Export tailoring task'],['export-all','workspace JSON','Download JSON'],['export-md','Markdown','Download Markdown']]){const el=$(id);if(!mobileFiles.matches&&id!=='draft-task'){el.replaceChildren(document.createTextNode(desktop));el.removeAttribute('aria-label');el.removeAttribute('title');el.classList.remove('compact-file')}else{el.classList.add('compact-file');fileActionLabel(el,mobileFiles.matches?'share':'download',mobileFiles.matches?'Share '+label:desktop,mobileFiles.matches?'Share '+label:desktop)}}}
 
 const disabledFile=label=>{const b=button(label,()=>{},'file-pending');b.disabled=true;b.title='Waiting for verified formatted files';return b};
 let copySequence=0;function copyField(input,label){const value=input.value,request=++copySequence;const fallback=()=>{if(request===copySequence)selectForCopy(input,label)};try{if(navigator.clipboard?.writeText){navigator.clipboard.writeText(value).then(()=>{if(request===copySequence)$('reader-status').textContent=label+' copied'}).catch(fallback);return}}catch{}fallback()}
@@ -292,23 +321,23 @@ function renderReader(){stopComparison();clearPdfEntries();const r=rows.get(sele
    const card=section('Resume files'),status=node('p','copy-muted',formatted?'Ready · Original Word design preserved in both files.':template?'Formatted exports are pending the private document worker.':'Attach the original editable Word source to preserve its design.');
    status.setAttribute('role','status');card.append(status);
    const actions=node('div','actions wrap file-actions resume-file-actions');
-   if(formatted)actions.append(compactAction(jobFile(r,'Download Word','resume.docx'),'download','Word','Download Word'),compactAction(jobFile(r,'Download PDF','resume.pdf'),'download','PDF','Download PDF'),...pdfActions(r,'resume',formatted));
-   else actions.append(compactAction(disabledFile('Download Word'),'download','Word','Download Word'),compactAction(disabledFile('Download PDF'),'download','PDF','Download PDF'));
+   if(formatted)actions.append(desktopDownload(compactAction(jobFile(r,'Download Word','resume.docx'),'download','Word','Download Word')),desktopDownload(compactAction(jobFile(r,'Download PDF','resume.pdf'),'download','PDF','Download PDF')),...pdfActions(r,'resume',formatted));
+   else actions.append(desktopDownload(compactAction(disabledFile('Download Word'),'download','Word','Download Word')),desktopDownload(compactAction(disabledFile('Download PDF'),'download','PDF','Download PDF')));
    if(!formatted&&variant&&!template)actions.append(compactAction(button('Attach original Word',()=>chooseTemplate(variant)),'upload','Attach Word','Attach original Word'));
    if(!formatted)actions.append(compactAction(jobFile(r,'Download draft text','resume-draft.txt'),'download','Draft text','Download draft text'));
    const comparisonSlot=node('div','diff-inline');comparisonSlot.hidden=true;comparisonSlot.id='inline-resume-compare';
    if(variant){
     const compare=compactAction(button('Compare resume',()=>openComparison(r,variant,formatted,compare,comparisonSlot,actions)),'diff','Compare','Compare resume');compare.classList.add('diff-open');compare.setAttribute('aria-expanded','false');actions.append(compare);
    }else{const unavailable=compactAction(disabledFile('Compare resume'),'diff','Compare','Compare resume');unavailable.title='No base CV is selected or available';actions.append(unavailable)}
-   card.append(actions,node('p','muted',formatted?'On phone: use Share to send the PDF or save it to Files.':'The Word and PDF buttons become available together when the original-format files are verified.'),comparisonSlot,expandable('Review resume text',node('pre','document-preview',d.resume)));
+   card.append(actions,node('p','muted',formatted?'On phone, use Share to send or save the PDF. Word is included in the application pack.':'The Word and PDF buttons become available together when the original-format files are verified.'),comparisonSlot,expandable('Review resume text',node('pre','document-preview',d.resume)));
    pack.append(card);
   }
   if(d.cover){
    const card=section('Cover letter'),heading=node('div','section-head cover-letter-head'),copy=node('textarea','document-preview cover-letter-text');copy.value=d.cover;copy.readOnly=true;copy.rows=6;copy.setAttribute('aria-label','Cover letter text');heading.append(card.querySelector('h2'),icon('copy','Copy cover letter',()=>copyField(copy,'Cover letter')));card.append(heading);
    const ready=coverFor(r),pending=isCoverPending(r),templateName=ready?.templateName||currentCoverName(),status=node('p','copy-muted',templateName+' · '+(ready?(pending?'Ready · replacement queued':'Ready'):'Word ready; PDF preparing'));status.setAttribute('role','status');card.append(status,copy);
-   const actions=node('div','actions wrap file-actions');actions.append(compactAction(jobFile(r,'Download cover letter Word','cover-letter.docx'),'download','Word','Download cover letter Word'));
-   if(ready)actions.append(compactAction(jobFile(r,'Download cover letter PDF','cover-letter.pdf'),'download','PDF','Download cover letter PDF'),...pdfActions(r,'cover',ready));
-   else actions.append(compactAction(disabledFile('Download cover letter PDF'),'download','PDF','Download cover letter PDF'),compactAction(disabledFile('Preview cover letter PDF'),'preview','Preview','Preview cover letter PDF'));
+   const actions=node('div','actions wrap file-actions');const word=compactAction(jobFile(r,'Download cover letter Word','cover-letter.docx'),'download','Word','Download cover letter Word');actions.append(ready?desktopDownload(word):word);
+   if(ready)actions.append(desktopDownload(compactAction(jobFile(r,'Download cover letter PDF','cover-letter.pdf'),'download','PDF','Download cover letter PDF')),...pdfActions(r,'cover',ready));
+   else actions.append(desktopDownload(compactAction(disabledFile('Download cover letter PDF'),'download','PDF','Download cover letter PDF')),desktopDownload(compactAction(disabledFile('Preview cover letter PDF'),'preview','Preview','Preview cover letter PDF')));
    if(ready&&!pending)actions.append(compactAction(button('Regenerate cover letter',()=>regenerateCover(r)),'refresh','Regenerate','Regenerate cover letter with current template'));
    card.append(actions);pack.append(card)
   }
@@ -317,7 +346,7 @@ function renderReader(){stopComparison();clearPdfEntries();const r=rows.get(sele
    card.append(node('p','muted',d.recipient?'Recipient: '+d.recipient:'Recipient not set. Enter it in your email app after verification.'),subject.wrapper,mail.wrapper);
    const actions=node('div','actions wrap file-actions'),a=node('a','file-action','Open email app');a.href=mailto(d);
    actions.append(compactAction(a,'mail','Email app','Open email app'),compactAction(button('Copy subject',()=>copyField(subject.el,'Subject')),'copy','Copy subject','Copy subject'),compactAction(button('Copy body',()=>copyField(mail.el,'Body')),'copy','Copy body','Copy body'),compactAction(jobFile(r,'Download email text','email.txt'),'download','Email text','Download email text'));
-   card.append(actions,node('p','muted','Your email app opens a draft only. If it does not open, copy the subject and body. Attach the downloaded PDF manually. Nothing is sent automatically.'));
+   card.append(actions,node('p','muted','Your email app opens a draft only. If it does not open, copy the subject and body. Attach the saved PDF manually. Nothing is sent automatically.'));
    pack.append(card)
   }
   pack.append(compactAction(jobFile(r,'Download application pack','application-pack.zip'),'download','Application pack (ZIP)','Download application pack'));body.append(pack)
@@ -332,7 +361,14 @@ compactAction($('draft-task'),'download','Export tailoring task','Export tailori
 $('edit-pack').onclick=()=>{$('draft-options').open=false;editPack()};
 $('draft-import').onclick=()=>{$('draft-options').open=false;$('draft-file').click()};
 $('draft-file').onchange=async()=>{const f=$('draft-file').files[0];$('draft-file').value='';if(!f)return;try{if(f.size>100000)throw Error('Draft file is too large');const d=JSON.parse(await f.text());if(d.schema!==1||d.type!=='career-desk-draft'||!d.draft||!rows.has(selected))throw Error('Expected a Career Desk draft JSON file');const r=rows.get(selected);if(d.opportunityId!==r.id)throw Error('Draft belongs to another opportunity');const reviewed=opportunity({...r.data,draft:d.draft},p.data);editPack(reviewed.draft);$('editor-status').textContent='Review imported draft and evidence before saving.'}catch(e){$('reader-status').textContent=e.message}};
-function download(name,value,type='application/json'){const url=URL.createObjectURL(new Blob([value],{type})),a=node('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function download(name,value,type='application/json'){
+ const file=new File([value],name,{type});
+ if(!mobileFiles.matches){saveFile(file);return}
+ const trigger=document.activeElement;
+ if(canSharePdf(file)){void sharePdf(file).catch(e=>{if(e?.name!=='AbortError')void openMobileShare({title:'Share '+name,file,trigger})});return}
+ void openMobileShare({title:'Share '+name,file,trigger})
+}
+syncGeneratedLabels();
 const jobs=()=>[...rows.values()].map(r=>r.data);
 function exportTask(intent){const bundle=taskBundle(p.data,jobs(),intent);bundle.resultFormat={schema:1,type:'career-desk-results',opportunities:[{title:'',company:'',location:'',url:'',externalId:'',jd:'',postedAt:'YYYY-MM-DD or empty',checkedAt:'YYYY-MM-DD',sourceStatus:'open',source:intent.mode==='company'?'company':intent.mode==='specific'?'manual':'daily',requirements:[{text:'',kind:'required',state:'unknown',partialCredit:0,evidenceIds:[]}],rationale:'',tags:[]}]};download('career-desk-task.json',JSON.stringify(bundle,null,2));announce('Private task exported. Provide it only to an authorized AI.')}
 $('daily-task').onclick=async()=>{try{await requestDiscovery({mode:'daily'})}catch(e){announce(e.message)}};
