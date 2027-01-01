@@ -4,10 +4,11 @@ if(document.body.dataset.careerCollaborator==='true')void restoreIdentitySession
 import {UnifiedSearch} from '../../packages/ui/unified-search.mjs';
 import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets.mjs';
 import {emptyProfile,profile,fit,matchCoverage,opportunity,dedupKeys,statuses,taskBundle,mailto,emptyDiscovery,profileReady,hasProfileInput,suggestRoleTracks,discoveryRank,isActiveOpportunity} from './model.mjs';
-import {readCv} from './cv.mjs';
-import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,templateId,packId} from './resume-assets.mjs';
+import {readCv,readDocxParagraphs} from './cv.mjs';
+import {buildComparison} from './resume-comparison.mjs';
+import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,hash,templateId,packId} from './resume-assets.mjs';
 const BASE='/tools/career-desk',$=id=>document.getElementById(id),node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};
-const icons={play:'<path d="m8 5 12 7-12 7V5Z"/>',check:'<path d="m5 12 4 4L19 6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',print:'<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3"/><rect x="7" y="14" width="10" height="7" rx="1"/><path d="M17 11h1"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',preview:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',edit:'<path d="M16 3l5 5-12 12-6 1 1-6L16 3Z"/><path d="m13.5 5.5 5 5M4 15l5 5"/>',delete:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'};
+const icons={diff:'<path d="M8 3v18M5 7h6M16 3h4v18h-4M14 9h4m-2-2v4m-2 5h4"/>',play:'<path d="m8 5 12 7-12 7V5Z"/>',check:'<path d="m5 12 4 4L19 6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',print:'<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3"/><rect x="7" y="14" width="10" height="7" rx="1"/><path d="M17 11h1"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',preview:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',edit:'<path d="M16 3l5 5-12 12-6 1 1-6L16 3Z"/><path d="m13.5 5.5 5 5M4 15l5 5"/>',delete:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'};
 const svg=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[k]+'</svg>';
 const button=(text,fn,cls='')=>{const b=node('button',cls,text);b.type='button';b.onclick=fn;return b};
 const icon=(k,title,fn)=>{const b=button('',fn,'icon-action '+(k==='delete'?'danger':''));b.title=title;b.setAttribute('aria-label',title);b.innerHTML=svg(k);return b};
@@ -79,7 +80,66 @@ function coverageView(f){
  const box=node('div','match-block'),svg=node('div','match-ring coverage-'+(f.percent??0));svg.setAttribute('role','img');svg.setAttribute('aria-label',f.percent===null?'Match not yet verified':f.percent+' percent of required criteria have associated CV evidence');svg.append(node('span','match-number',f.percent===null?'—':f.percent+'%'));
  const copy=node('div','match-explanation');copy.append(node('strong','',f.percent===null?'Match awaits verification':'CV evidence coverage'),node('p','',f.met+' confirmed · '+f.linked+' CV-linked, unconfirmed · '+f.gaps+' gaps · '+(f.unknown-f.linked)+' unknown'),node('p','',f.required?'Based on '+f.required+' required '+(f.required===1?'criterion':'criteria')+'. CV-linked does not mean a requirement is met.':'Requirements not yet listed.'));box.append(svg,copy);return box
 }
-function renderReader(){const r=rows.get(selected);if(!r){$('reader').close();return}const j=r.data,f=matchCoverage(j,p.data);$('reader-title').textContent=j.title;renderReaderStatus(r);const body=$('reader-body');body.replaceChildren(node('p','muted',j.company+' · '+(j.location||'Location unspecified')),coverageView(f),node('p','badge',discoveryRank(j,p.data).label),node('p','intro-copy',j.rationale||'Not assessed yet.'));
+const compareDesktop=matchMedia('(min-width: 900px)');
+let comparison=null;
+function stopComparison(restoreFocus=false){
+ const c=comparison;comparison=null;if(!c)return;
+ c.controller.abort();c.trigger.setAttribute('aria-expanded','false');c.slot.hidden=true;c.slot.replaceChildren();$('compare-body').replaceChildren();$('compare-actions').replaceChildren();
+ if($('resume-compare').open)$('resume-compare').close();
+ if(restoreFocus&&c.trigger.isConnected)c.trigger.focus({preventScroll:true});
+}
+function positionComparison(){
+ const c=comparison;if(!c)return;
+ if(compareDesktop.matches){
+  c.slot.hidden=true;$('compare-body').replaceChildren(c.content);
+  if(!$('resume-compare').open){$('resume-compare').showModal();$('compare-title').focus({preventScroll:true})}
+ }else{
+  if($('resume-compare').open)$('resume-compare').close();
+  c.slot.hidden=false;c.slot.replaceChildren(c.content);
+  c.content.scrollIntoView({block:'nearest',behavior:'instant'});
+ }
+}
+compareDesktop.addEventListener('change',positionComparison);
+$('resume-compare').addEventListener('close',()=>{if(comparison&&compareDesktop.matches&&!$('resume-compare').open)stopComparison(true)});
+$('reader').addEventListener('close',()=>stopComparison());
+async function verifiedComparisonWord(path,expected,signal){
+ const response=await fetch(scopedURL(BASE+'/'+path),{credentials:'same-origin',cache:'no-store',signal});
+ if(!response.ok)throw Error('The resume files changed or are unavailable. Close and reopen Compare.');
+ const bytes=new Uint8Array(await response.arrayBuffer());
+ if(bytes.length>MAX_TEMPLATE||!expected||await hash(bytes)!==expected)throw Error('The resume file could not be verified. Close and reopen Compare.');
+ const paragraphs=readDocxParagraphs(validateWord(bytes));
+ if(!paragraphs.some(t=>t.trim()))throw Error('No readable text found in this Word file.');
+ return paragraphs;
+}
+async function openComparison(r,variant,formatted,trigger,slot,actions){
+ if(comparison){if(comparison.trigger===trigger){stopComparison(true);return}stopComparison()}
+ const content=node('div','diff-content-root'),status=node('p','muted','Preparing private comparison…');status.setAttribute('role','status');content.append(status);
+ const c={id:r.id,trigger,slot,content,controller:new AbortController()};comparison=c;trigger.setAttribute('aria-expanded','true');
+ $('compare-job').textContent=r.data.title+' · '+r.data.company;
+ $('compare-actions').replaceChildren(...[...actions.querySelectorAll('a')].map(a=>a.cloneNode(true)));
+ const selectedAction=compactAction(button('Compare resume',()=>stopComparison(true)),'diff','Compare','Hide comparison');selectedAction.classList.add('diff-open');selectedAction.setAttribute('aria-expanded','true');$('compare-actions').append(selectedAction);
+ positionComparison();
+ try{
+  let original,tailored,sourceLabel,baseName,tailoredLabel;
+  if(formatted){
+   [original,tailored]=await Promise.all([
+    verifiedComparisonWord('templates/'+encodeURIComponent(variant.id)+'/original.docx',formatted.templateHash,c.controller.signal),
+    verifiedComparisonWord('documents/'+r.id+'/resume.docx',formatted.docxHash,c.controller.signal)
+   ]);
+   const current=rows.get(r.id);
+   if(!current||packFor(current)?.docxHash!==formatted.docxHash||packFor(current)?.templateHash!==formatted.templateHash)throw Error('The formatted resume changed. Reopen Compare.');
+   sourceLabel='Verified Word files · Original to tailored · Text only';baseName=variant.name;tailoredLabel='Formatted Word · current verified export';
+  }else{
+   if(!variant.text?.trim())throw Error('No saved base CV text is available for this draft.');
+   original=variant.text;tailored=r.data.draft.resume;sourceLabel='Draft text comparison · Current saved base CV · Formatted Word/PDF not ready';baseName=variant.name;tailoredLabel='Tailored draft text';
+  }
+  if(comparison!==c)return;
+  const {panel,title}=buildComparison({original,tailored,baseName,sourceLabel,tailoredLabel,onClose:()=>stopComparison(true)});content.replaceChildren(panel);
+  if(!compareDesktop.matches){title.focus({preventScroll:true});content.scrollIntoView({block:'nearest',behavior:'instant'})}
+ }catch(e){if(comparison===c)status.textContent=e.name==='AbortError'?'Comparison cancelled.':e.message||'Comparison unavailable.'}
+}
+compactAction($('compare-edit'),'edit','Edit pack','Edit application pack');$('compare-edit').onclick=()=>{stopComparison();if(rows.has(selected))editPack()};
+function renderReader(){stopComparison();const r=rows.get(selected);if(!r){$('reader').close();return}const j=r.data,f=matchCoverage(j,p.data);$('reader-title').textContent=j.title;renderReaderStatus(r);const body=$('reader-body');body.replaceChildren(node('p','muted',j.company+' · '+(j.location||'Location unspecified')),coverageView(f),node('p','badge',discoveryRank(j,p.data).label),node('p','intro-copy',j.rationale||'Not assessed yet.'));
  const req=node('div');for(const q of opportunity(j,p.data).requirements){const a=node('div','requirement');a.append(node('strong','',q.kind+' · '+q.state),node('p','',q.text));for(const id of q.evidenceIds){const ev=p.data.evidence.find(x=>x.id===id);a.append(node('p','muted',ev?(ev.verified?'Confirmed evidence: ':'CV context · unconfirmed: ')+ev.claim:'Evidence not available'))}req.append(a)}
  let source=node('div');source.append(node('p','',j.sourceStatus+' · posted '+formatDate(j.postedAt)+' · checked '+formatDate(j.checkedAt)));
  if(j.url){const direct=node('a','source-link','Open original vacancy ↗');direct.href=j.url;direct.target='_blank';direct.rel='noopener noreferrer';body.append(direct)}body.append(expandable('Requirements ('+j.requirements.length+')',section('Required and preferred',req)),expandable('Job description & source',section('Source',source)));body.lastElementChild.append(section('Job description',j.jd||'Open the original source to review the JD.'));
@@ -93,12 +153,16 @@ function renderReader(){const r=rows.get(selected);if(!r){$('reader').close();re
   if(d.resume){
    const card=section('Resume files'),status=node('p','copy-muted',formatted?'Ready · Original Word design preserved in both files.':template?'Formatted exports are pending the private document worker.':'Attach the original editable Word source to preserve its design.');
    status.setAttribute('role','status');card.append(status);
-   const actions=node('div','actions wrap file-actions');
+   const actions=node('div','actions wrap file-actions resume-file-actions');
    if(formatted)actions.append(compactAction(jobFile(r,'Download Word','resume.docx'),'download','Word','Download Word'),compactAction(jobFile(r,'Download PDF','resume.pdf'),'download','PDF','Download PDF'),compactAction(jobFile(r,'Preview PDF','resume-preview.pdf','',true),'preview','Preview','Preview PDF'));
    else actions.append(compactAction(disabledFile('Download Word'),'download','Word','Download Word'),compactAction(disabledFile('Download PDF'),'download','PDF','Download PDF'));
    if(!formatted&&variant&&!template)actions.append(compactAction(button('Attach original Word',()=>chooseTemplate(variant)),'upload','Attach Word','Attach original Word'));
    if(!formatted)actions.append(compactAction(jobFile(r,'Download draft text','resume-draft.txt'),'download','Draft text','Download draft text'));
-   card.append(actions,node('p','muted',formatted?'On phone: download to Files, or preview PDF and use Share to save or attach it.':'The Word and PDF buttons become available together when the original-format files are verified.'),expandable('Review resume text',node('pre','document-preview',d.resume)));
+   const comparisonSlot=node('div','diff-inline');comparisonSlot.hidden=true;comparisonSlot.id='inline-resume-compare';
+   if(variant){
+    const compare=compactAction(button('Compare resume',()=>openComparison(r,variant,formatted,compare,comparisonSlot,actions)),'diff','Compare','Compare resume');compare.classList.add('diff-open');compare.setAttribute('aria-expanded','false');actions.append(compare);
+   }else{const unavailable=compactAction(disabledFile('Compare resume'),'diff','Compare','Compare resume');unavailable.title='No base CV is selected or available';actions.append(unavailable)}
+   card.append(actions,node('p','muted',formatted?'On phone: download to Files, or preview PDF and use Share to save or attach it.':'The Word and PDF buttons become available together when the original-format files are verified.'),comparisonSlot,expandable('Review resume text',node('pre','document-preview',d.resume)));
    pack.append(card);
   }
   if(d.cover){
