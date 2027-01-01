@@ -47,4 +47,4 @@ export function validatePDF(data){
 }
 export const templateId=id=>'cv-template:'+id;
 export const packId=id=>'cv-formatted:'+id;
-export function assetMetadata(r){if(!r)return null;const d=r.data;return {id:r.id,revision:r.revision,updatedAt:r.updatedAt,name:d.name,templateHash:d.templateHash||'',draftHash:d.draftHash||'',variantId:d.variantId||'',docxHash:d.docxHash||'',pdfHash:d.pdfHash||'',size:d.size||0,pending:d.pending===true,active:d.active!==false,sourceHash:d.sourceHash||'',templateName:d.templateName||''}}
+export function assetMetadata(r){if(!r)return null;const d=r.data;return {id:r.id,revision:r.revision,updatedAt:r.updatedAt,name:d.name,templateHash:d.templateHash||'',draftHash:d.draftHash||'',variantId:d.variantId||'',docxHash:d.docxHash||'',pdfHash:d.pdfHash||'',size:d.size||0,pending:d.pending===true,active:d.active!==false,sourceHash:d.sourceHash||'',templateName:d.templateName||'',style:d.style||''}}

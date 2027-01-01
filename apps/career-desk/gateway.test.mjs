@@ -230,6 +230,7 @@ test('cover letter HTTP files and template endpoints are authenticated and works
  await s.apply({action:'save-cover-template',revision:0,data:{name:'Custom.docx',docx:encode(coverTemplateSample())}});
  const row=await s.apply({action:'save-job',revision:0,data:{...job,draft:{cover:'Dear Hiring Team,\nExample',email:'Text',subject:'Application'}}}),path='/documents/'+row.id;
  const sample=await get('/cover-templates/default/original.docx',a);assert.equal(sample.status,200);
+ const editorial=await get('/cover-templates/editorial/original.docx',a);assert.equal(editorial.status,200);assert.equal((await get('/cover-templates/editorial/original.docx',{...anonymous,repository:repo})).status,401);assert.match(await(await get('/cover-templates/editorial/preview.html',b)).text(),/class="editorial"/);
  const source=await s.apply({action:'get-cover-source',id:row.id,revision:0}),pdf=new TextEncoder().encode('%PDF-1.4\nSynthetic PDF\n%%EOF');
  assert.equal((await get(path+'/cover-letter.pdf',a)).status,409);
  await s.apply({action:'save-formatted-cover',id:row.id,revision:row.revision,data:{draftHash:await coverSignature(row.data),sourceHash:source.sourceHash,pdf:encode(pdf)}});
