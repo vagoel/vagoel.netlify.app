@@ -1,6 +1,7 @@
 // Private document metadata and content validation. Binary data is never sent with the feed.
 import {unzipSync,strFromU8} from 'fflate';
 import {DeskError} from './model.mjs';
+import {assertQuantifiedWordFacts} from './resume-facts.mjs';
 export const MAX_TEMPLATE=600000,MAX_PACK=1000000;
 const reject=m=>{throw new DeskError(m)};
 export async function hash(value){
@@ -38,6 +39,7 @@ export async function assertTemplatePreserved(source,output){
  // the source format by comparing counts of structural elements, and exact non-document parts.
  const structure=x=>{const s=strFromU8(x);return [...s.matchAll(/<w:(pPr|rPr|tblPr|tblGrid|sectPr)(?:\s[^>]*)?>[\s\S]*?<\/w:\1>/g)].map(m=>m[0].replace(/\s+(?=\/>)/g,'')).join('\n')};
  if(structure(a['word/document.xml'])!==structure(b['word/document.xml']))reject('Formatted Word has changed original paragraph, table, run or page formatting');
+ assertQuantifiedWordFacts(source,output);
 }
 export function validatePDF(data){
  if(data.length<20||strFromU8(data.subarray(0,5))!=='%PDF-'||!strFromU8(data.subarray(Math.max(0,data.length-1024))).includes('%%EOF'))reject('Choose a valid PDF generated from the formatted Word document');

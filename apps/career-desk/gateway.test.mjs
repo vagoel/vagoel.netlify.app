@@ -320,3 +320,29 @@ test('additive D1 migration is repeatable and does not copy or change owner tria
  await fresh.save({id:'profile',kind:'profile',updatedAt:'2027-01-01T00:00:00Z',data:{summary:'Independent synthetic user'}},0);
  db.exec(migration);assert.deepEqual(await repo.get('profile'),before);assert.equal((await fresh.get('profile')).data.summary,'Independent synthetic user');db.close()
 });
+
+test('worker cannot publish a draft or formatted Word that strips quantified CV context',async()=>{
+ const {CareerService}=await import('./service.mjs'),{encode,signature}=await import('./resume-assets.mjs');
+ const repo=new MemoryCareerRepository(),service=new CareerService(repo);
+ const claim='Reduced incident investigation time by 40% and false positives by 35%.';
+ const variant={id:'cv1',name:'Synthetic CV',text:claim+'\nWorked with stakeholders.'};
+ const p={summary:'Synthetic delivery professional',roles:['Delivery'],locations:['UAE'],onboarded:true,resumes:[variant]};
+ const word=text=>encode(zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles/>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+text+'</w:t></w:r></w:p></w:body></w:document>'}));
+ await service.apply({action:'save-profile',revision:0,data:p});
+ const template=await service.apply({action:'save-template',id:'cv1',revision:0,data:{name:'original.docx',docx:word(claim)}});
+ const row=await service.apply({action:'save-job',revision:0,data:job});
+ let state=await service.apply({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:row.id}});
+ state=await service.apply({action:'start-discovery',revision:state.revision});
+ const draft={resume:'Increased adoption by 40%.',cover:'Cover',email:'Email',subject:'Application',resumeVariantId:'cv1',evidenceIds:[]};
+ const complete={action:'complete-discovery',revision:state.revision,runId:state.data.runId,data:{draft}};
+ await assert.rejects(service.apply(complete),/Quantified CV facts/);
+ assert.equal((await repo.get(row.id)).data.draft,null);
+ const corrected={...draft,resume:claim+'\nWorked with cross-functional stakeholders.'};
+ await service.apply({...complete,data:{draft:corrected}});
+ const saved=await repo.get(row.id),pdf=encode(new TextEncoder().encode('%PDF-1.4\nSynthetic test\n%%EOF'));
+ const cmd={action:'save-formatted-resume',id:row.id,revision:saved.revision,data:{docx:word('Improved incident investigation.'),pdf,draftHash:await signature(saved.data.draft),templateHash:template.templateHash}};
+ await assert.rejects(service.apply(cmd),/Quantified CV facts/);
+ assert.equal(await repo.get('cv-formatted:'+row.id),null);
+ await service.apply({...cmd,data:{...cmd.data,docx:word(claim)}});
+ assert.ok(await repo.get('cv-formatted:'+row.id));
+});
