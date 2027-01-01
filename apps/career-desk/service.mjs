@@ -11,13 +11,12 @@ export class CareerService{
  async apply(c,{worker=true}={}){if(!c||typeof c!=='object'||!Number.isInteger(c.revision)||c.revision<0)throw new DeskError('Invalid command');
  if(!worker&&['start-discovery','complete-discovery','fail-discovery','save-formatted-resume'].includes(c.action))throw new DeskError('Only the authorized worker may perform this operation',403);
  const now=new Date().toISOString();
- if(['get-template','save-template','remove-template'].includes(c.action)){
+ if(['get-template','save-template'].includes(c.action)){
   const p=profile((await this.repository.get('profile'))?.data??emptyProfile),variant=p.resumes.find(r=>r.id===c.id);
   if(!variant)throw new DeskError('CV variant not found',404);
   const id=templateId(variant.id),existing=await this.repository.get(id);
   if(c.action==='get-template'){if(!existing)throw new DeskError('No editable source attached',404);return existing}
   if((existing?.revision??0)!==c.revision)throw new DeskError('Template changed. Refresh and retry.',409);
-  if(c.action==='remove-template'){if(existing)await this.repository.delete(id,existing.revision);return {deleted:id}}
   const name=String(c.data?.name||'').trim();if(!name.toLowerCase().endsWith('.docx')||name.length>200)throw new DeskError('Choose a DOCX template');
   const bytes=validateWord(decode(c.data.docx,MAX_TEMPLATE)),templateHash=await hash(bytes);
   const saved=await this.repository.save({id,kind:'profile',updatedAt:now,data:{name,variantId:variant.id,templateHash,size:bytes.length,docx:c.data.docx}},c.revision);
