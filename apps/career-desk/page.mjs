@@ -47,9 +47,9 @@ dialog:focus,dialog:focus-visible{outline:none}
 .drawer .dialog-head{border-bottom:1px solid var(--line);padding-bottom:12px}
 #reader-body{padding-top:12px;overscroll-behavior:contain}
 .file-action.compact-file,.reader-section .file-action.compact-file,.compact-file{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;background:transparent;color:var(--focus);font-weight:600;text-decoration:none}
-.file-action.compact-file:hover,.file-action.compact-file:focus-visible{background:var(--hover)}
+.file-action.compact-file:hover,.compact-file:hover:not(:disabled){background:var(--hover)}.file-action.compact-file:focus-visible,.compact-file:focus-visible{background:var(--keyboard-focus-surface)}
 .compact-file:disabled{color:var(--secondary)}
-.compact-file .icon{width:18px;height:18px;flex:none}
+.compact-file .icon{width:18px;height:18px;flex:none}.action-popover .compact-file{justify-content:flex-start;color:var(--ink);text-align:left;width:100%}.dialog-footer #prepare-pack.compact-file{flex:0 1 auto}
 @media(max-width:640px){
  #editor .dialog-head,#editor .dialog-footer{padding:8px 15px}
  #editor-fields{padding:15px}
