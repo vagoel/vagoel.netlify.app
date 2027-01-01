@@ -106,7 +106,7 @@ test('CV match separates full matches, partial context, gaps and unknown criteri
  const {matchCoverage}=await import('./model.mjs');
  const p=profile({evidence:[evidence,{id:'unconfirmed',claim:'CV mentions data engineering',source:'CV',verified:false}]});
  const input={...job,requirements:[...job.requirements,{text:'Data engineering',kind:'required',state:'unknown',evidenceIds:['unconfirmed']},{text:'Specialized certification',kind:'required',state:'gap',evidenceIds:['unconfirmed']},{text:'Another requirement',kind:'required',state:'unknown',evidenceIds:['missing']},{text:'Nice to have',kind:'preferred',state:'unknown',evidenceIds:['unconfirmed']}]};
- const f=matchCoverage(input,p);assert.equal(f.percent,25);assert.equal(f.met,1);assert.equal(f.linked,1);assert.equal(f.gaps,1);assert.equal(f.unknown,2);assert.equal(f.eligible,false);
+ const f=matchCoverage(input,p);assert.equal(f.percent,38);assert.equal(f.provisional,1);assert.equal(f.met,1);assert.equal(f.linked,1);assert.equal(f.gaps,1);assert.equal(f.unknown,2);assert.equal(f.eligible,false);
  assert.equal(matchCoverage({...job,requirements:[]},p).percent,null);
  assert.equal(matchCoverage({...job,requirements:[{text:'Undocumented',kind:'required',state:'unknown',evidenceIds:[]}]},p).percent,null);
 });
@@ -383,7 +383,7 @@ test('CV quotations verify automatically, exact boundaries and source edits matt
  assert.throws(()=>mergeCvEvidence(q,[{id:'dupe',cvProof:[{resumeId:'cv-1',quote:'Led a delivery programme.'}]}]),/Reuse/);
  assert.equal(profile({...q,resumes:[]}).evidence[0].verified,false);
  assert.equal(profile({...q,evidence:[{...q.evidence[0],claim:'Increased profits 60%'}]}).evidence[0].verified,false);
- const f=matchCoverage({...job,requirements:[{text:'Delivery experience',kind:'required',state:'met',evidenceIds:['e5']},{text:'UAE permit',kind:'required',state:'unknown',evidenceIds:['e1']}]},q);assert.equal(f.percent,50);assert.equal(f.linked,1);assert.equal(f.eligible,false);
+ const f=matchCoverage({...job,requirements:[{text:'Delivery experience',kind:'required',state:'met',evidenceIds:['e5']},{text:'UAE permit',kind:'required',state:'unknown',evidenceIds:['e1']}]},q);assert.equal(f.percent,75);assert.equal(f.linked,1);assert.equal(f.eligible,false);
 });
 test('worker can auto-register exact CV evidence only in its own task and link full matches',async()=>{
  const r=new MemoryCareerRepository(),a={...auth,repository:r},b={...candidate,repository:r};
@@ -404,4 +404,26 @@ test('worker can auto-register exact CV evidence only in its own task and link f
  q=await(await post({action:'start-discovery',revision:q.revision},a)).json();
  assert.equal((await post({action:'complete-discovery',revision:q.revision,runId:q.data.runId,data:{sourceCount:1,opportunities:[{...j,requirements:[...j.requirements,{text:'Manual gap',kind:'required',state:'met',evidenceIds:['e-resource']}]}]}},a)).status,200);
  const revisit=await r.get(existing.id);assert.equal(revisit.data.status,'Shortlisted');assert.equal(revisit.data.requirements[0].state,'met');assert.equal(revisit.data.requirements[1].state,'gap');
+});
+
+test('weighted match credits partial evidence proportionally while keeping mandatory eligibility separate',async()=>{
+ const {matchCoverage,discoveryRank,requirementCredit}=await import('./model.mjs');
+ const p=profile({evidence:[evidence]});
+ const q=(partialCredit)=>({text:'Partly supported criterion',kind:'required',state:'unknown',evidenceIds:['claim-1'],partialCredit});
+ const unknown={text:'Unproven authorization',kind:'required',state:'unknown',evidenceIds:[],partialCredit:0};
+ const legacy={...job,requirements:[...Array.from({length:8},()=>q(null)),unknown,unknown]};
+ assert.equal(matchCoverage(legacy,p).percent,40);
+ assert.equal(matchCoverage(legacy,p).provisional,8);
+ assert.equal(matchCoverage(legacy,p).eligible,false);
+ const mixed={...job,researchPriority:'stretch',requirements:[...job.requirements,q(25),q(75),unknown,{...q(75),kind:'preferred'}]};
+ const f=matchCoverage(mixed,p);
+ assert.equal(f.percent,50);assert.equal(f.linked,2);assert.equal(f.provisional,0);assert.equal(f.eligible,false);
+ assert.ok(discoveryRank(mixed,p).score>discoveryRank(legacy,p).score);
+ assert.equal(requirementCredit({...q(75),evidenceIds:['missing']},p),0);
+ assert.equal(requirementCredit({...q(75),state:'gap'},p),0);
+ assert.equal(requirementCredit(q(0),p),0);
+ assert.throws(()=>opportunity({...job,requirements:[q(125)]},p),/Invalid selection/);
+ const revoked=profile({resumes:[{id:'cv1',name:'CV',text:'Different text'}],evidence:[{id:'cvclaim',claim:'Prior claim',source:'CV',cvProof:[{resumeId:'cv1',quote:'Prior claim'}]}]});
+ assert.equal(requirementCredit({...q(null),evidenceIds:['cvclaim']},revoked),0);
+ assert.equal(requirementCredit({...q(75),evidenceIds:['cvclaim']},revoked),0);
 });
