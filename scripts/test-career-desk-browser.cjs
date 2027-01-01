@@ -33,7 +33,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   const cardIds=await visibleIds();assert.equal(cardIds.length,3);
   await btn('List view').click();assert.equal(await btn('List view').getAttribute('aria-pressed'),'true');assert.equal(await $('cards').isVisible(),false);assert.deepEqual(await visibleIds(),cardIds);
   assert.equal(await $('opportunity-list').getByRole('columnheader').count(),6);assert.equal(await $('opportunity-rows').getByRole('row').count(),3);
-  assert.match(await $('opportunity-rows').innerText(),/100% CV evidence coverage/);await snap('opportunity-list-dark');
+  assert.match(await $('opportunity-rows').innerText(),/100% CV match/);await snap('opportunity-list-dark');
   await $('search').fill('delivry');await btn('Technical Delivery Lead').waitFor();const searchIds=await visibleIds();assert.ok(searchIds.length>0);await page.keyboard.press('Escape');
   await btn('Card view').click();assert.deepEqual(await visibleIds(),searchIds);assert.equal(await $('search').inputValue(),'delivry');
   await btn('List view').click();await page.keyboard.press('Escape');await $('clear').click();await txt('3 opportunities').waitFor();
@@ -68,7 +68,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   const studioStatus=$('reader-status-control').getByRole('combobox',{name:'Application status'});assert.equal(await studioStatus.inputValue(),'For review');assert.equal(await studioStatus.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');await studioStatus.selectOption('Shortlisted');await txt('Application status updated.').waitFor();assert.equal(await studioStatus.inputValue(),'Shortlisted');
   await $('reader-edit').click();const editStatus=$('editor-status-control').getByRole('combobox',{name:'Application status'});assert.equal(await editStatus.inputValue(),'Shortlisted');assert.equal(await editStatus.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');await snap('editor-dark');await editStatus.selectOption('Archived');await $('editor').getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await studioStatus.inputValue(),'Shortlisted');
   await studioStatus.selectOption('For review');await txt('Application status updated.').waitFor();assert.equal(await studioStatus.inputValue(),'For review');
-  assert.equal(await page.getByRole('img',{name:'100 percent of required criteria have associated CV evidence'}).count(),1);
+  assert.equal(await page.getByRole('img',{name:'100 percent of required criteria matched by evidence'}).count(),1);
   await $('prepare-pack').click();await txt('Preparation queued').waitFor();assert.equal((await repo.get('discovery')).data.mode,'tailor');
   await btn('Close application studio').click();await $('worker-open').click();await $('worker-advanced').locator('summary').click();await $('worker-start').click();await txt('Search started').waitFor();
   const context=JSON.parse(await $('worker-context').inputValue());assert.equal(context.selectedOpportunity.title,'Technical Delivery Lead');
@@ -150,7 +150,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   await $('prepare-pack').click();await label('Tailored resume (plain text)').fill('Example Candidate\nSynthetic CV');await page.locator('#editor [name=cover]').fill('Synthetic cover letter');await $('editor').getByLabel('Email subject',{exact:true}).fill('Synthetic application');await page.locator('#editor [name=email]').fill('Draft only');await $('save').click();await page.locator('#reader .document-preview').filter({hasText:'Synthetic CV'}).waitFor({state:'attached'});
   assert.match((await download(link('Download application pack'))).suggestedFilename(),/-application-pack\.zip$/);await btn('Close application studio').click();
   // An independent worker publishes while the user remains inside the mobile reader.
-  await page.setViewportSize({width:390,height:844});await snap('mobile-scan');await btn('Data Transformation Manager').click();assert.equal(await page.getByRole('img',{name:'50 percent of required criteria have associated CV evidence'}).count(),1);await snap('mobile-match');await btn('Close application studio').click();await btn('Enterprise Product Manager').click();await snap('mobile-prepare');
+  await page.setViewportSize({width:390,height:844});await snap('mobile-scan');await btn('Data Transformation Manager').click();assert.equal(await page.getByRole('img',{name:'25 percent of required criteria matched by evidence'}).count(),1);await snap('mobile-match');await btn('Close application studio').click();await btn('Enterprise Product Manager').click();await snap('mobile-prepare');
   assert.equal(await page.getByRole('img',{name:'Match not yet verified'}).count(),1);
   await $('prepare-pack').click();await txt('Preparation queued').waitFor();
   let queued=await repo.get('discovery');let running=await s.apply({action:'start-discovery',revision:queued.revision});

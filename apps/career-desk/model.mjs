@@ -9,10 +9,55 @@ export const safeUrl=v=>{v=str(v,2048);if(!v)return '';let u;try{u=new URL(v)}ca
 export const canonicalUrl=v=>{if(!v)return null;const u=new URL(v);u.hash='';for(const k of [...u.searchParams.keys()])if(/^utm_|^(trk|trackingId|ref|source)$/i.test(k))u.searchParams.delete(k);u.searchParams.sort();return u.href.replace(/\/$/,'')};
 export const emptyProfile={linkedinUrl:'',onboarded:false,dailyDiscovery:true,name:'',headline:'',coverContact:'',summary:'',roles:[],locations:[],seniority:[],industries:[],workMode:[],workAuthorization:'',salary:'',targetCompanies:[],excludedCompanies:[],schedule:'09:00',timezone:'Asia/Dubai',evidence:[],resumes:[]};
 const identifier=v=>{v=str(v,80);if(!/^[a-zA-Z0-9_-]{1,80}$/.test(v))fail('Invalid identifier');return v};
+// Verification here means present in an authorized CV, not independently
+// checked with an employer. Whitespace normalization handles PDF line wraps;
+// exact characters, qualifiers, units and context are otherwise preserved.
+const normalizeQuote=s=>String(s??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+const normalizeSource=s=>normalizeQuote(s).replace(/\.(?:docx|pdf|txt|md)$/i,'').toLowerCase();
+function containsQuote(text,quote){
+ const hay=normalizeQuote(text),needle=normalizeQuote(quote);if(!needle)return false;
+ const word=c=>Boolean(c&&/[\p{L}\p{N}_]/u.test(c));
+ for(let at=hay.indexOf(needle);at!==-1;at=hay.indexOf(needle,at+1)){
+  if((!word(needle[0])||!word(hay[at-1]))&&(!word(needle.at(-1))||!word(hay[at+needle.length])))return true;
+ }
+ return false;
+}
+const proofKey=proof=>JSON.stringify(proof.map(q=>[q.resumeId,normalizeQuote(q.quote)]));
+function normalizeEvidence(x,resumes){
+ const id=identifier(x.id),claim=str(x.claim,3000),source=str(x.source,500);
+ let cvProof=arr(x.cvProof,8).map(q=>({resumeId:identifier(q.resumeId),quote:str(q.quote,3000)}));
+ if(!cvProof.length){
+  const cv=resumes.find(r=>normalizeSource(r.name)===normalizeSource(source)&&containsQuote(r.text,claim));
+  if(cv)cvProof=[{resumeId:cv.id,quote:claim}];
+ }
+ if(cvProof.length){
+  const found=cvProof.map(q=>resumes.find(r=>r.id===q.resumeId));
+  const supported=normalizeQuote(claim)===normalizeQuote(cvProof.map(q=>q.quote).join('\n'))&&cvProof.every((q,i)=>q.quote&&found[i]&&containsQuote(found[i].text,q.quote));
+  return {id,claim,source:supported?[...new Set(found.map(r=>r.name))].join(' · ').slice(0,500):source,verified:supported,basis:supported?'cv-backed':'unverified',cvProof};
+ }
+ return {id,claim,source,verified:x.verified===true,basis:x.verified===true?'candidate-confirmed':'unverified',cvProof:[]};
+}
+export function mergeCvEvidence(p,items=[]){
+ const evidence=[...p.evidence],byId=new Map(evidence.map(e=>[e.id,e]));
+ for(const item of arr(items,20)){
+  const id=identifier(item.id),proof=arr(item.cvProof,8).map(q=>({resumeId:identifier(q.resumeId),quote:str(q.quote,3000)}));
+  if(!proof.length)fail('CV evidence needs exact source excerpts');
+  const claim=proof.map(q=>q.quote).join('\n'),source=proof.map(q=>p.resumes.find(r=>r.id===q.resumeId)?.name||'Missing CV').join(' · ').slice(0,500);
+  if(claim.length>3000)fail('CV evidence excerpt is too long');
+  const e=normalizeEvidence({id,claim,source,cvProof:proof},p.resumes);
+  if(e.basis!=='cv-backed')fail('CV evidence excerpt does not match the supplied resume');
+  const prior=byId.get(id);
+  if(prior){if(prior.basis!=='cv-backed'||proofKey(prior.cvProof)!==proofKey(proof))fail('Evidence ID already exists with different information');continue}
+  if(evidence.length>=100)fail('Too many evidence claims; reuse existing evidence');
+  if(evidence.some(x=>x.basis==='cv-backed'&&proofKey(x.cvProof)===proofKey(proof)))fail('Reuse the existing CV evidence ID');
+  evidence.push(e);byId.set(id,e);
+ }
+ return {...p,evidence};
+}
 export function profile(v={}){
  const schedule=str(v.schedule,5)||'09:00',timezone=str(v.timezone,80)||'Asia/Dubai';if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(schedule))fail('Use a 24-hour time');try{new Intl.DateTimeFormat('en',{timeZone:timezone})}catch{fail('Invalid timezone')}
- const evidence=arr(v.evidence,100).map(x=>({id:identifier(x.id),claim:str(x.claim,3000),source:str(x.source,500),verified:x.verified===true}));if(evidence.some(x=>!x.claim||!x.source)||new Set(evidence.map(x=>x.id)).size!==evidence.length)fail('Evidence needs unique IDs, claims and sources');
  const resumes=arr(v.resumes,15).map(x=>({id:identifier(x.id),name:str(x.name,200),text:str(x.text,22000)}));if(resumes.some(x=>!x.name||!x.text)||new Set(resumes.map(x=>x.id)).size!==resumes.length)fail('Resume variants need unique IDs, names and text');
+ const evidence=arr(v.evidence,100).map(x=>normalizeEvidence(x,resumes));if(evidence.some(x=>!x.claim||!x.source)||new Set(evidence.map(x=>x.id)).size!==evidence.length)fail('Evidence needs unique IDs, claims and sources');
  const linkedinUrl=safeUrl(v.linkedinUrl);if(linkedinUrl){const u=new URL(linkedinUrl);if(!['www.linkedin.com','linkedin.com'].includes(u.hostname)||!/^\/in\/[^/]+\/?$/.test(u.pathname))fail('Use a LinkedIn profile URL');u.search='';u.hash=''}
  const onboarded=v.onboarded===true||(v.onboarded==null&&Boolean((v.summary||v.linkedinUrl||resumes.length)&&v.roles?.length&&v.locations?.length));
  return {linkedinUrl:linkedinUrl?new URL(linkedinUrl).origin+new URL(linkedinUrl).pathname:'',onboarded,dailyDiscovery:v.dailyDiscovery!==false,name:str(v.name,150),headline:str(v.headline,250),coverContact:str(v.coverContact,300).replace(/[\r\n]/g,' '),summary:str(v.summary,5000),roles:strings(v.roles),locations:strings(v.locations),seniority:strings(v.seniority),industries:strings(v.industries),workMode:strings(v.workMode),workAuthorization:str(v.workAuthorization,500),salary:str(v.salary,200),targetCompanies:strings(v.targetCompanies),excludedCompanies:strings(v.excludedCompanies),schedule,timezone,evidence,resumes};
@@ -41,18 +86,18 @@ export function fit(job,p=emptyProfile){
  const eligible=j.sourceStatus==='open'&&!stale&&!excluded&&required.length>0&&gaps===0&&unknown===0;
  return {eligible,met,unknown,gaps,required:required.length,preferredMet:preferred.filter(r=>r.state==='met').length,label:excluded?'Excluded company':j.sourceStatus!=='open'?'Source '+j.sourceStatus:stale?'Source recheck required':gaps?'Requirement gaps':unknown||!required.length?'Needs verification':'Evidence matched'};
 }
-// CV evidence coverage includes explicitly associated, not-yet-confirmed
-// context; it is not a prediction of employability or eligibility.
+// The visible CV match score credits only requirements explicitly met by
+// verified evidence. Associated but incomplete context is shown separately.
 export function matchCoverage(job,p=emptyProfile){
  const j=opportunity(job,p),f=fit(j,p),known=new Set(p.evidence.map(e=>e.id));
  const linked=j.requirements.filter(r=>r.kind==='required'&&r.state==='unknown'&&r.evidenceIds.some(id=>known.has(id))).length;
  const covered=f.met+linked,reviewed=covered+f.gaps;
- return {...f,linked,covered,percent:f.required&&reviewed?Math.round(100*covered/f.required):null};
+ return {...f,linked,covered,percent:f.required&&reviewed?Math.round(100*f.met/f.required):null};
 }
 export function externalKey(j){return j.externalId?j.company.normalize('NFKC').toLowerCase().trim()+'|'+j.externalId.toLowerCase().trim():null}
 export function dedupKey(j){return canonicalUrl(j.url)||externalKey(j)}
 export function dedupKeys(j){return [...new Set([dedupKey(j),externalKey(j)].filter(Boolean))]}
-export function taskBundle(p,jobs=[],intent={}){return {schema:1,type:'career-desk-task',instructions:['Search current public employer listings and permitted feeds. Do not log in, scrape restricted sites, contact employers, or submit applications.','Use role tracks, location and preferences; check every stated eligibility criterion and posting recency. Verify live source URL and date, exclude closed jobs, and deduplicate by canonical URL AND employer job ID.','Separate required and preferred criteria; link each met requirement to verified evidence IDs. Unknowns remain unknown. Never fabricate skills, titles, certificates, dates or metrics.','Return at most 5–10 strongest verified opportunities; fewer if no good fits. Use the career-desk-results JSON format.','For selected roles only, draft CV, cover letter and email from source-supported facts. Preserve each complete quantified statement verbatim in its original context, including qualifiers and units; tailor unquantified text only. Write a distinct, concise one-page professional cover letter: role-specific opening, two or three source-backed achievements with exact figures in their original context, and a focused close. Do not invent recipients, contact details or qualifications. Keep the email draft separate and shorter. Candidate reviews before sending.'],profile:p,existing:jobs.map(({title,company,url,externalId,status})=>({title,company,url,externalId,status})),intent}}
+export function taskBundle(p,jobs=[],intent={}){return {schema:1,type:'career-desk-task',instructions:['Search current public employer listings and permitted feeds. Do not log in, scrape restricted sites, contact employers, or submit applications.','Use role tracks, location and preferences; check every stated eligibility criterion and posting recency. Verify live source URL and date, exclude closed jobs, and deduplicate by canonical URL AND employer job ID.','Separate required and preferred criteria. Treat exact claims in supplied CVs as CV-backed without candidate confirmation. Link each fully met criterion to verified evidence IDs; partial context remains unknown. Reuse existing evidence IDs or include evidence:[{id,cvProof:[{resumeId,quote}]}] with exact CV excerpts for new claims. Never fabricate skills, titles, certificates, dates or metrics; unstated eligibility remains unknown. When revisiting an existing job, retain exact requirement wording and type; only source-backed full matches may advance an unknown requirement.','Return at most 5–10 strongest verified opportunities; fewer if no good fits. Use the career-desk-results JSON format.','For selected roles only, draft CV, cover letter and email from source-supported facts. Preserve each complete quantified statement verbatim in its original context, including qualifiers and units; tailor unquantified text only. Write a distinct, concise one-page professional cover letter: role-specific opening, two or three source-backed achievements with exact figures in their original context, and a focused close. Do not invent recipients, contact details or qualifications. Keep the email draft separate and shorter. Candidate reviews before sending.'],profile:p,existing:jobs.map(({title,company,url,externalId,status})=>({title,company,url,externalId,status})),intent}}
 export function mailto(d){return 'mailto:'+encodeURIComponent(d.recipient||'').replace(/%40/g,'@')+'?subject='+encodeURIComponent(String(d.subject||'').replace(/[\r\n]/g,' '))+'&body='+encodeURIComponent(String(d.email||'').replace(/\r?\n/g,'\r\n'))}
 
 // Active means still in consideration; source verification remains a separate signal.
@@ -116,6 +161,6 @@ export function preparedDraft(v,p,job){
  if(draft.recipient)fail('Leave recipient blank until the candidate verifies it');
  if(p.resumes.length&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('Select an existing CV variant');
  if(draft.resumeVariantId&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('CV variant not found');
- if(draft.evidenceIds.some(id=>!p.evidence.some(e=>e.id===id&&e.verified)))fail('Draft evidence must be candidate-confirmed');
+ if(draft.evidenceIds.some(id=>!p.evidence.some(e=>e.id===id&&e.verified)))fail('Draft evidence must be CV-backed or candidate-confirmed');
  return draft;
 }

@@ -102,11 +102,11 @@ test('authenticated discovery queue, owner-only worker, source verification, ded
  r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{analysis:{summary:'Public synthetic profile',roles:['Delivery'],headline:'Project manager'}}},a);assert.equal(r.status,200);assert.deepEqual((await r.json()).data.analysis.roles,['Delivery']);
 });
 
-test('CV coverage separates confirmed, CV-linked, gaps and unknown criteria',async()=>{
+test('CV match separates full matches, partial context, gaps and unknown criteria',async()=>{
  const {matchCoverage}=await import('./model.mjs');
  const p=profile({evidence:[evidence,{id:'unconfirmed',claim:'CV mentions data engineering',source:'CV',verified:false}]});
  const input={...job,requirements:[...job.requirements,{text:'Data engineering',kind:'required',state:'unknown',evidenceIds:['unconfirmed']},{text:'Specialized certification',kind:'required',state:'gap',evidenceIds:['unconfirmed']},{text:'Another requirement',kind:'required',state:'unknown',evidenceIds:['missing']},{text:'Nice to have',kind:'preferred',state:'unknown',evidenceIds:['unconfirmed']}]};
- const f=matchCoverage(input,p);assert.equal(f.percent,50);assert.equal(f.met,1);assert.equal(f.linked,1);assert.equal(f.gaps,1);assert.equal(f.unknown,2);assert.equal(f.eligible,false);
+ const f=matchCoverage(input,p);assert.equal(f.percent,25);assert.equal(f.met,1);assert.equal(f.linked,1);assert.equal(f.gaps,1);assert.equal(f.unknown,2);assert.equal(f.eligible,false);
  assert.equal(matchCoverage({...job,requirements:[]},p).percent,null);
  assert.equal(matchCoverage({...job,requirements:[{text:'Undocumented',kind:'required',state:'unknown',evidenceIds:[]}]},p).percent,null);
 });
@@ -364,4 +364,44 @@ test('worker cannot publish a draft or formatted Word that strips quantified CV 
  assert.equal(await repo.get('cv-formatted:'+row.id),null);
  await service.apply({...cmd,data:{...cmd.data,docx:word(claim)}});
  assert.ok(await repo.get('cv-formatted:'+row.id));
+});
+
+test('CV quotations verify automatically, exact boundaries and source edits matter',async()=>{
+ const {mergeCvEvidence,matchCoverage}=await import('./model.mjs');
+ const cv={id:'cv-1',name:'Example CV',text:'Led a delivery programme. Automated 60%+ of repetitive tasks.\nSupported JavaScript, Azure and cloud migration.'};
+ const p=profile({resumes:[cv],evidence:[
+ {id:'e1',claim:'Automated 60%+ of repetitive tasks.',source:'Example CV.docx'},
+ {id:'e2',claim:'Java',source:'Example CV',verified:false},
+ {id:'e3',claim:'Automated 60% of repetitive tasks.',source:'Example CV',verified:false},
+ {id:'e4',claim:'Azure',source:'Example CV',verified:false}]});
+ assert.equal(p.evidence[0].basis,'cv-backed');assert.equal(p.evidence[0].verified,true);
+ assert.equal(p.evidence[1].verified,false);assert.equal(p.evidence[2].verified,false);assert.equal(p.evidence[3].verified,true);
+ const q=mergeCvEvidence(p,[{id:'e5',cvProof:[{resumeId:'cv-1',quote:'Led a delivery programme.'}]}]);
+ assert.equal(q.evidence.at(-1).basis,'cv-backed');
+ assert.throws(()=>mergeCvEvidence(q,[{id:'fake',cvProof:[{resumeId:'cv-1',quote:'Managed 50 employees.'}]}]),/does not match/);
+ assert.throws(()=>mergeCvEvidence(q,[{id:'e5',cvProof:[{resumeId:'cv-1',quote:'Azure'}]}]),/already exists/);
+ assert.throws(()=>mergeCvEvidence(q,[{id:'dupe',cvProof:[{resumeId:'cv-1',quote:'Led a delivery programme.'}]}]),/Reuse/);
+ assert.equal(profile({...q,resumes:[]}).evidence[0].verified,false);
+ assert.equal(profile({...q,evidence:[{...q.evidence[0],claim:'Increased profits 60%'}]}).evidence[0].verified,false);
+ const f=matchCoverage({...job,requirements:[{text:'Delivery experience',kind:'required',state:'met',evidenceIds:['e5']},{text:'UAE permit',kind:'required',state:'unknown',evidenceIds:['e1']}]},q);assert.equal(f.percent,50);assert.equal(f.linked,1);assert.equal(f.eligible,false);
+});
+test('worker can auto-register exact CV evidence only in its own task and link full matches',async()=>{
+ const r=new MemoryCareerRepository(),a={...auth,repository:r},b={...candidate,repository:r};
+ const p={summary:'Synthetic delivery',roles:['Delivery'],locations:['UAE'],onboarded:true,resumes:[{id:'cv-1',name:'Fictional CV',text:'Led delivery of an enterprise platform.'}]};
+ assert.equal((await post({action:'save-profile',revision:0,data:p},a)).status,200);
+ let q=await(await post({action:'request-discovery',revision:0,data:{mode:'daily'}},a)).json();
+ q=await(await post({action:'start-discovery',revision:q.revision},a)).json();
+ const j={...job,requirements:[{text:'Enterprise platform delivery',kind:'required',state:'met',evidenceIds:['e-resource']}]};
+ const result={action:'complete-discovery',revision:q.revision,runId:q.data.runId,data:{sourceCount:1,opportunities:[j],evidence:[{id:'e-resource',cvProof:[{resumeId:'cv-1',quote:'Led delivery of an enterprise platform.'}]}]}};
+ assert.equal((await post({...result,data:{...result.data,evidence:[{id:'e-resource',cvProof:[{resumeId:'cv-1',quote:'Led 100 employees.'}]}]}},a)).status,400);
+ assert.equal((await r.get('profile')).data.evidence.length,0);
+ assert.equal((await post(result,b)).status,403);
+ assert.equal((await post(result,a)).status,200);
+ const saved=await(await get('/api',a)).json();assert.equal(saved.profile.data.evidence[0].basis,'cv-backed');assert.equal(saved.records[0].data.requirements[0].state,'met');assert.equal(saved.discovery.data.profileRevision,saved.profile.revision);
+ assert.equal((await(await get('/api',b)).json()).profile.data.evidence.length,0);
+ const old=saved.records[0];const existing=await(await post({action:'save-job',id:old.id,revision:old.revision,data:{...old.data,status:'Shortlisted',requirements:[{text:'Enterprise platform delivery',kind:'required',state:'unknown',evidenceIds:['e-resource']},{text:'Manual gap',kind:'required',state:'gap',evidenceIds:[]}] }},a)).json();
+ q=await(await post({action:'request-discovery',revision:saved.discovery.revision,data:{mode:'daily'}},a)).json();
+ q=await(await post({action:'start-discovery',revision:q.revision},a)).json();
+ assert.equal((await post({action:'complete-discovery',revision:q.revision,runId:q.data.runId,data:{sourceCount:1,opportunities:[{...j,requirements:[...j.requirements,{text:'Manual gap',kind:'required',state:'met',evidenceIds:['e-resource']}]}]}},a)).status,200);
+ const revisit=await r.get(existing.id);assert.equal(revisit.data.status,'Shortlisted');assert.equal(revisit.data.requirements[0].state,'met');assert.equal(revisit.data.requirements[1].state,'gap');
 });
