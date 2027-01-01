@@ -23,21 +23,38 @@ try{
  await $(page,'worker-result').fill(JSON.stringify(result));await btn(page,'Publish discovery results').click();await txt(page,'Published privately · 1 new opportunities').waitFor();await btn(page,'Close discovery operations').click();await btn(page,'Synthetic Data Delivery Manager').waitFor();await txt(page,'Promising · review').waitFor();await page.reload();await btn(page,'Synthetic Data Delivery Manager').waitFor();assert.equal(await page.getByRole('heading',{name:'Tell us about yourself'}).isVisible(),false);
  await btn(page,'Profile & preferences').click();
  await btn(page,'＋ Add variant').click();await page.getByRole('heading',{name:'Add resume'}).waitFor();
- await btn(page,'Save').click();await txt(page,'Upload a readable resume file or paste the resume text.').waitFor();
- for(const width of [1440,768,390,320]){await page.setViewportSize({width,height:844});assert.ok(await $(page,'editor').evaluate(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&e.querySelector('#editor-fields').scrollWidth<=e.querySelector('#editor-fields').clientWidth+1}));}
+ const save=btn(page,'Save'),resumeText=page.getByLabel('Resume text',{exact:true}),variantName=page.getByLabel('Variant name',{exact:true});
+ assert.equal(await save.isDisabled(),true,'empty resume cannot save');
+ await variantName.fill('Name without content');assert.equal(await save.isDisabled(),true);
+ await resumeText.fill('   ');assert.equal(await save.isDisabled(),true);
+ await resumeText.fill('Synthetic pasted experience');assert.equal(await save.isEnabled(),true);
+ await resumeText.fill('');assert.equal(await save.isDisabled(),true);
+ await variantName.fill('');
+ await $(page,'resume-upload-file').setInputFiles({name:'Unreadable.txt',mimeType:'text/plain',buffer:Buffer.from(' ')});
+ await page.getByText(/No readable CV text found/).waitFor();assert.equal(await save.isDisabled(),true,'failed upload must not unlock Save');
+ await page.evaluate(()=>document.getElementById('editor-form').requestSubmit());assert.equal((await repo.get('profile')).data.resumes.length,3,'invalid submit cannot persist data');
+ for(const width of [1440,768,390,320]){await page.setViewportSize({width,height:844});assert.ok(await $(page,'editor').evaluate(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&e.querySelector('#editor-fields').scrollWidth<=e.querySelector('#editor-fields').clientWidth+1}));assert.equal(await save.isDisabled(),true);}
  await $(page,'resume-upload-file').setInputFiles({name:'Extra profile.pdf',mimeType:'application/pdf',buffer:pdfExample()});
- await page.getByText(/Text extracted from Extra profile.pdf/).waitFor({timeout:30000});assert.match(await page.getByLabel('Resume text',{exact:true}).inputValue(),/Enterprise platform engineering/);
- await page.getByLabel('Resume text',{exact:true}).fill('');await btn(page,'Save').click();await page.getByText('Extra profile.pdf',{exact:true}).waitFor();assert.ok((await repo.get('profile')).data.resumes.some(r=>r.name==='Extra profile.pdf'&&r.text.includes('Enterprise platform engineering')));
- await btn(page,'＋ Add variant').click();await page.getByLabel('Resume text',{exact:true}).fill('Pasted resume text only for synthetic client delivery.');await btn(page,'Save').click();await page.getByRole('heading',{name:'Pasted resume',exact:true}).waitFor();
+ await page.getByText(/Text extracted from Extra profile.pdf/).waitFor({timeout:30000});assert.equal(await save.isEnabled(),true);assert.match(await page.getByLabel('Resume text',{exact:true}).inputValue(),/Enterprise platform engineering/);
+ await page.getByLabel('Resume text',{exact:true}).fill('');assert.equal(await save.isEnabled(),true,'validated file alone satisfies the condition');await btn(page,'Save').click();await page.getByText('Extra profile.pdf',{exact:true}).waitFor();assert.ok((await repo.get('profile')).data.resumes.some(r=>r.name==='Extra profile.pdf'&&r.text.includes('Enterprise platform engineering')));
+ await btn(page,'＋ Add variant').click();assert.equal(await save.isDisabled(),true,'new dialog resets validation');await page.getByLabel('Resume text',{exact:true}).fill('Pasted resume text only for synthetic client delivery.');await btn(page,'Save').click();await page.getByRole('heading',{name:'Pasted resume',exact:true}).waitFor();
  await btn(page,'＋ Add variant').click();const addedWord=Buffer.from(zip({...unzipSync(docx('Synthetic additional Word CV\nCloud delivery and observability')),'word/styles.xml':'<styles/>'}));
  await $(page,'resume-upload-file').setInputFiles({name:'New template.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:addedWord});
  await page.getByText(/Original Word will be attached/).waitFor();await btn(page,'Save').click();await page.getByText('Original editable Word attached · New template.docx',{exact:true}).waitFor();
  const variant=(await repo.get('profile')).data.resumes.find(r=>r.name==='New template.docx');assert.ok(variant);assert.ok(await repo.get('cv-template:'+variant.id));
  const card=$(page,'resume-cards').locator('article').filter({hasText:'New template.docx'});
- await card.getByRole('button',{name:'Edit resume'}).click();await $(page,'resume-upload-file').setInputFiles({name:'Different.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic alternate profile text for the edited variant.')});
+ await card.getByRole('button',{name:'Edit resume'}).click();assert.equal(await save.isEnabled(),true,'existing valid resume can be saved');await $(page,'resume-upload-file').setInputFiles({name:'Different.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic alternate profile text for the edited variant.')});
  await btn(page,'Use extracted text').waitFor();assert.match(await page.getByLabel('Resume text',{exact:true}).inputValue(),/Synthetic additional Word CV/);
  await btn(page,'Use extracted text').click();assert.match(await page.getByLabel('Resume text',{exact:true}).inputValue(),/Synthetic alternate profile text/);await btn(page,'Save').click();await page.getByText('Synthetic alternate profile text for the edited variant.',{exact:true}).waitFor();
  assert.equal((await repo.get('profile')).data.resumes.find(r=>r.id===variant.id).text,'Synthetic alternate profile text for the edited variant.');assert.ok(await repo.get('cv-template:'+variant.id));
+ await btn(page,'＋ Add variant').click();
+ await resumeText.fill('Synthetic original pasted text');
+ await page.evaluate(()=>{const original=File.prototype.text;File.prototype.text=function(){return new Promise(resolve=>{window.releaseCvRead=()=>resolve(original.call(this))})}});
+ await $(page,'resume-upload-file').setInputFiles({name:'Delayed.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic uploaded alternate experience')});
+ await page.getByText(/Reading Delayed.txt privately/).waitFor();assert.equal(await save.isDisabled(),true,'processing disables Save even with pasted text');
+ await resumeText.fill('Updated pasted experience');assert.equal(await save.isDisabled(),true,'typing during processing cannot unlock Save');
+ await page.evaluate(()=>window.releaseCvRead());await btn(page,'Use extracted text').waitFor();await save.waitFor({state:'visible'});assert.equal(await save.isEnabled(),true);
+ await btn(page,'Cancel').click();assert.equal((await repo.get('profile')).data.resumes.length,6);
  await page.setViewportSize({width:1440,height:900});
  if(process.env.CAREER_SCREENSHOTS==='1')await page.screenshot({path:'.scratch/career-'+engine+'-discovery.png',fullPage:true});assert.deepEqual(await page.evaluate(()=>window.violations),[]);assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await page.close();
  // Link-only input waits for reviewed public profile, with a safe inaccessible fallback.
