@@ -206,7 +206,7 @@ test('mobile HTTP downloads deliver exact verified bytes, enforce authentication
   const head=await gateway(new Request(url,{method:'HEAD'}),actor);assert.equal(head.status,200);assert.equal(Number(head.headers.get('content-length')),pdf.length);assert.equal(await head.text(),'');
   const wordRes=await get('/templates/cv-1/original.docx',actor);assert.ok(wordRes.headers.get('content-disposition').endsWith('Example-CV.docx"'));assert.deepEqual(new Uint8Array(await wordRes.arrayBuffer()),original);
   const cover=await get(path+'/cover-letter.docx',actor);assert.equal(cover.status,200);assert.match(strFromU8(unzipSync(new Uint8Array(await cover.arrayBuffer()))['word/document.xml']),/Example &amp; &lt;text&gt;/);
-  const html=await(await get(path+'/cover-letter-print.html',actor)).text();assert.match(html,/Example &amp; &lt;text&gt;/);assert.doesNotMatch(html,/<text>/);
+  assert.equal((await get(path+'/cover-letter.pdf',actor)).status,409);assert.equal((await get(path+'/cover-letter-print.html',actor)).status,404);const html=await(await get('/cover-templates/default/preview.html',actor)).text();assert.match(html,/Example only/);
   assert.equal(await(await get(path+'/email.txt',actor)).text(),'To: hello@example.test\r\nSubject: Example & test\r\n\r\nLine 1\r\nLine 2');
   const files=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',actor)).arrayBuffer()));assert.deepEqual(files['resume.docx'],formatted);assert.deepEqual(files['resume.pdf'],pdf);assert.notEqual(files['cover-letter.docx'],undefined);assert.ok(!files['resume-draft.txt']);
  }
@@ -222,6 +222,24 @@ test('mobile HTTP downloads deliver exact verified bytes, enforce authentication
  await service.apply({action:'delete-job',id:row.id,revision:row.revision+1});assert.equal((await get(path+'/resume.docx',a)).status,404);
 });
 
+
+test('cover letter HTTP files and template endpoints are authenticated and workspace scoped',async()=>{
+ const {CareerService}=await import('./service.mjs'),{encode}=await import('./resume-assets.mjs'),{coverSignature,coverTemplateSample}=await import('./cover-letter.mjs'),{unzipSync}=await import('fflate');
+ const repo=new MemoryCareerRepository(),s=new CareerService(repo),a={...auth,repository:repo},b={...candidate,repository:repo};
+ await s.apply({action:'save-profile',revision:0,data:{...emptyProfile,name:'Synthetic candidate'}});
+ await s.apply({action:'save-cover-template',revision:0,data:{name:'Custom.docx',docx:encode(coverTemplateSample())}});
+ const row=await s.apply({action:'save-job',revision:0,data:{...job,draft:{cover:'Dear Hiring Team,\nExample',email:'Text',subject:'Application'}}}),path='/documents/'+row.id;
+ const sample=await get('/cover-templates/default/original.docx',a);assert.equal(sample.status,200);
+ const source=await s.apply({action:'get-cover-source',id:row.id,revision:0}),pdf=new TextEncoder().encode('%PDF-1.4\nSynthetic PDF\n%%EOF');
+ assert.equal((await get(path+'/cover-letter.pdf',a)).status,409);
+ await s.apply({action:'save-formatted-cover',id:row.id,revision:row.revision,data:{draftHash:await coverSignature(row.data),sourceHash:source.sourceHash,pdf:encode(pdf)}});
+ for(const [name,kind,bytes] of [['cover-letter.docx','attachment',source.bytes],['cover-letter.pdf','attachment',pdf],['cover-preview.pdf','inline',pdf]]){
+  const response=await get(path+'/'+name,a);assert.equal(response.status,200);assert.ok(response.headers.get('content-disposition').startsWith(kind));assert.deepEqual(new Uint8Array(await response.arrayBuffer()),bytes);assert.equal(response.headers.get('cache-control'),'private, no-store');
+  assert.equal((await get(path+'/'+name,b)).status,404);assert.equal((await get(path+'/'+name,{...anonymous,repository:repo})).status,401);
+ }
+ assert.equal((await get('/cover-templates/custom/original.docx',b)).status,404);
+ const pack=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',a)).arrayBuffer()));assert.deepEqual(pack['cover-letter.pdf'],pdf);assert.deepEqual(pack['cover-letter.docx'],source.bytes);
+});
 
 test('independent confirmed accounts: SQL and memory enforce tenant isolation including assets, dedup and requests',async()=>{
  const {DatabaseSync}=await import('node:sqlite'),{readFileSync}=await import('node:fs'),{encode}=await import('./resume-assets.mjs');

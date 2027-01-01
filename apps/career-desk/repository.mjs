@@ -15,7 +15,7 @@ export class MemoryCareerRepository{
  async accounts(){return [...this.store.accounts].map(([workspace,email])=>({workspace,email}))}
 
  async get(id){return structuredClone(this.rows.get(id)??null)}
- async assets(){return [...this.rows.values()].filter(r=>r.id.startsWith('cv-template:')||r.id.startsWith('cv-formatted:')).map(assetMetadata)}
+ async assets(){return [...this.rows.values()].filter(r=>r.id.startsWith('cv-template:')||r.id.startsWith('cv-formatted:')||r.id.startsWith('cover-template:')||r.id.startsWith('cover-formatted:')).map(assetMetadata)}
  async list(after='',limit=50){return [...this.rows.values()].filter(r=>r.kind==='opportunity'&&r.id>after).sort((a,b)=>a.id.localeCompare(b.id)).slice(0,limit).map(x=>structuredClone(x))}
  async save(r,revision){
   const before=this.rows.get(r.id);if((before?.revision??0)!==revision||[...this.rows.values()].some(x=>x.id!==r.id&&((r.canonical&&x.canonical===r.canonical)||(r.externalKey&&x.externalKey===r.externalKey))))throw conflict();
@@ -38,7 +38,7 @@ export class SqlCareerRepository{
  }
  async accounts(){return await this.query('SELECT workspace_id AS workspace,email FROM career_workspace_accounts ORDER BY workspace_id',[])}
  async get(id){return unpack((await this.query('SELECT id,kind,revision,updated_at,data FROM '+this.table+' WHERE '+this.filter+'id=?',[...this.scopeParams,id]))[0])}
- async assets(){return await this.query("SELECT id,revision,updated_at AS updatedAt,json_extract(data,'$.name') AS name,json_extract(data,'$.templateHash') AS templateHash,json_extract(data,'$.draftHash') AS draftHash,json_extract(data,'$.variantId') AS variantId,json_extract(data,'$.docxHash') AS docxHash,json_extract(data,'$.pdfHash') AS pdfHash,json_extract(data,'$.size') AS size FROM "+this.table+" WHERE "+this.filter+"(id LIKE 'cv-template:%' OR id LIKE 'cv-formatted:%')",this.scopeParams)}
+ async assets(){return await this.query("SELECT id,revision,updated_at AS updatedAt,json_extract(data,'$.name') AS name,json_extract(data,'$.templateHash') AS templateHash,json_extract(data,'$.draftHash') AS draftHash,json_extract(data,'$.variantId') AS variantId,json_extract(data,'$.docxHash') AS docxHash,json_extract(data,'$.pdfHash') AS pdfHash,json_extract(data,'$.size') AS size,json_extract(data,'$.pending') AS pending,json_extract(data,'$.active') AS active,json_extract(data,'$.sourceHash') AS sourceHash,json_extract(data,'$.templateName') AS templateName FROM "+this.table+" WHERE "+this.filter+"(id LIKE 'cv-template:%' OR id LIKE 'cv-formatted:%' OR id LIKE 'cover-template:%' OR id LIKE 'cover-formatted:%')",this.scopeParams)}
  async list(after='',limit=50){return (await this.query("SELECT id,kind,revision,updated_at,data FROM "+this.table+" WHERE "+this.filter+"kind='opportunity' AND id>? ORDER BY id LIMIT ?",[...this.scopeParams,after,limit])).map(unpack)}
  async save(r,revision){
   const params=[r.canonical??null,r.externalKey??null,r.updatedAt,JSON.stringify(r.data)];let rows;
@@ -46,5 +46,5 @@ export class SqlCareerRepository{
   else rows=await this.query('UPDATE OR IGNORE '+this.table+' SET canonical=?,external_key=?,updated_at=?,data=?,revision=revision+1 WHERE '+this.filter+'id=? AND kind=? AND revision=? RETURNING revision',[...params,...this.scopeParams,r.id,r.kind,revision]);
   if(!rows.length)throw conflict();return {...r,revision:revision+1}
  }
- async delete(id,revision){if(!(await this.query("DELETE FROM "+this.table+" WHERE "+this.filter+"id=? AND revision=? AND (kind='opportunity' OR id LIKE 'cv-template:%' OR id LIKE 'cv-formatted:%') RETURNING id",[...this.scopeParams,id,revision])).length)throw conflict()}
+ async delete(id,revision){if(!(await this.query("DELETE FROM "+this.table+" WHERE "+this.filter+"id=? AND revision=? AND (kind='opportunity' OR id LIKE 'cv-template:%' OR id LIKE 'cv-formatted:%' OR id LIKE 'cover-template:%' OR id LIKE 'cover-formatted:%') RETURNING id",[...this.scopeParams,id,revision])).length)throw conflict()}
 }
