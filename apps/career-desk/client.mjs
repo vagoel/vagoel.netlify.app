@@ -6,10 +6,11 @@ import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets
 import {emptyProfile,profile,fit,matchCoverage,requirementCredit,opportunity,dedupKeys,statuses,taskBundle,mailto,emptyDiscovery,profileReady,hasProfileInput,suggestRoleTracks,discoveryRank,isActiveOpportunity} from './model.mjs';
 import {readCv,readDocxParagraphs} from './cv.mjs';
 import {buildComparison} from './resume-comparison.mjs';
+import {verifiedPdf,canSharePdf,sharePdf,renderPdf} from './pdf-sharing.mjs';
 import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,hash,templateId,packId} from './resume-assets.mjs';
 import {COVER_TEMPLATE,coverPackId,coverSignature,coverPending,coverStyle,coverStyleName} from './cover-letter.mjs';
 const BASE='/tools/career-desk',$=id=>document.getElementById(id),node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};
-const icons={refresh:'<path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6"/>',diff:'<path d="M8 3v18M5 7h6M16 3h4v18h-4M14 9h4m-2-2v4m-2 5h4"/>',play:'<path d="m8 5 12 7-12 7V5Z"/>',check:'<path d="m5 12 4 4L19 6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',print:'<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3"/><rect x="7" y="14" width="10" height="7" rx="1"/><path d="M17 11h1"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',preview:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',edit:'<path d="M16 3l5 5-12 12-6 1 1-6L16 3Z"/><path d="m13.5 5.5 5 5M4 15l5 5"/>',delete:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'};
+const icons={share:'<path d="M12 15V3m-5 5 5-5 5 5M5 11H3v10h18V11h-2"/>',refresh:'<path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6"/>',diff:'<path d="M8 3v18M5 7h6M16 3h4v18h-4M14 9h4m-2-2v4m-2 5h4"/>',play:'<path d="m8 5 12 7-12 7V5Z"/>',check:'<path d="m5 12 4 4L19 6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',print:'<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3"/><rect x="7" y="14" width="10" height="7" rx="1"/><path d="M17 11h1"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',preview:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',edit:'<path d="M16 3l5 5-12 12-6 1 1-6L16 3Z"/><path d="m13.5 5.5 5 5M4 15l5 5"/>',delete:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'};
 const svg=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[k]+'</svg>';
 const button=(text,fn,cls='')=>{const b=node('button',cls,text);b.type='button';b.onclick=fn;return b};
 const icon=(k,title,fn)=>{const b=button('',fn,'icon-action '+(k==='delete'?'danger':''));b.title=title;b.setAttribute('aria-label',title);b.innerHTML=svg(k);return b};
@@ -76,6 +77,52 @@ const fileLink=(label,path,cls='',preview=false)=>{const a=node('a','file-action
 const jobFile=(r,label,name,cls='',preview=false)=>fileLink(label,'documents/'+r.id+'/'+name,cls,preview);
 const originalLink=cv=>fileLink('Download original','templates/'+encodeURIComponent(cv.id)+'/original.docx');
 const compactAction=(el,kind,label,accessible)=>{el.classList.add('compact-file');el.replaceChildren();el.insertAdjacentHTML('beforeend',svg(kind));el.append(node('span','',label));el.setAttribute('aria-label',accessible);if(!el.disabled)el.title=accessible;return el};
+// Only retain verified PDF bytes while the current Application Studio is open.
+// Prefetch on capable devices so a tap can invoke the native share sheet synchronously.
+const pdfEntries=new Map();let pdfSession=null;
+function pdfEntry(r,kind,asset){
+ const resume=kind==='resume',downloadName=resume?'resume.pdf':'cover-letter.pdf',previewName=resume?'resume-preview.pdf':'cover-preview.pdf',label=resume?'Resume':'Cover letter';
+ const entry={kind,label,job:r.data.title+' · '+r.data.company,download:scopedURL(BASE+'/documents/'+r.id+'/'+downloadName),preview:scopedURL(BASE+'/documents/'+r.id+'/'+previewName),expected:asset.pdfHash,controller:new AbortController(),file:null,promise:null};
+ pdfEntries.set(kind,entry);if(typeof navigator.share==='function'&&typeof navigator.canShare==='function')void loadPdf(entry).catch(()=>{});
+ return entry;
+}
+function loadPdf(entry){
+ if(entry.file)return Promise.resolve(entry.file);
+ if(!entry.promise)entry.promise=verifiedPdf(entry.download,entry.expected,entry.controller.signal).then(file=>{entry.file=file;return file}).catch(e=>{entry.promise=null;throw e});
+ return entry.promise;
+}
+function pdfActions(r,kind,asset){
+ const entry=pdfEntry(r,kind,asset),resume=kind==='resume',link=compactAction(jobFile(r,resume?'Preview PDF':'Preview cover letter PDF',resume?'resume-preview.pdf':'cover-preview.pdf','',true),'preview','Preview',resume?'Preview PDF':'Preview cover letter PDF');
+ link.dataset.pdfPreview=kind;
+ const share=compactAction(button('Share PDF',()=>shareFromStudio(entry,share)),'share','Share',resume?'Share resume PDF':'Share cover letter PDF');
+ return [link,share];
+}
+function clearPdfEntries(){if($('pdf-preview').open)$('pdf-preview').close();if(pdfSession)closePdfPreview();for(const entry of pdfEntries.values())entry.controller.abort();pdfEntries.clear()}
+function closePdfPreview(){const current=pdfSession;pdfSession=null;if(current){current.abort.abort();current.trigger?.isConnected&&current.trigger.focus({preventScroll:true})}$('pdf-preview-pages').replaceChildren();$('pdf-preview-share').disabled=true;$('pdf-preview-download').removeAttribute('href');$('pdf-preview-original').removeAttribute('href')}
+$('reader').addEventListener('close',clearPdfEntries);$('pdf-preview').addEventListener('close',()=>{if(!$('pdf-preview').open)closePdfPreview()});
+async function nativeShare(entry,status){
+ if(!entry.file||!canSharePdf(entry.file)){status.textContent='File sharing is unavailable in this browser. Use Download or Open PDF.';return false}
+ try{await sharePdf(entry.file);return true}catch(e){if(e?.name==='AbortError')return true;status.textContent='Sharing could not open. Try again or download the PDF.';return false}
+}
+function shareFromStudio(entry,trigger){
+ const status=$('reader-status');
+ if(entry.file&&canSharePdf(entry.file)){void nativeShare(entry,status).then(ok=>{if(!ok&&pdfEntries.get(entry.kind)===entry&&$('reader').open)openPdfPreview(entry,trigger)});return}
+ // Fetching can outlive Safari's user activation. Keep a real tap target once ready.
+ void openPdfPreview(entry,trigger);
+}
+document.addEventListener('click',e=>{const a=e.target.closest('a[data-pdf-preview]');if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;const entry=pdfEntries.get(a.dataset.pdfPreview);if(entry){e.preventDefault();void openPdfPreview(entry,a)}});
+async function openPdfPreview(entry,trigger){
+ if(pdfSession)return;const abort=new AbortController(),session={entry,trigger,abort};pdfSession=session;
+ const dialog=$('pdf-preview'),status=$('pdf-preview-status'),pages=$('pdf-preview-pages'),share=$('pdf-preview-share'),download=$('pdf-preview-download'),original=$('pdf-preview-original');
+ $('pdf-preview-title').textContent=entry.label+' PDF';$('pdf-preview-job').textContent=entry.job;pages.replaceChildren();status.textContent='Loading verified PDF…';share.disabled=true;download.href=entry.download;original.href=entry.preview;dialog.showModal();$('pdf-preview-title').focus({preventScroll:true});
+ try{const file=await loadPdf(entry);if(pdfSession!==session||abort.signal.aborted)return;
+  const supported=canSharePdf(file);share.disabled=!supported;status.textContent=supported?'Share the actual PDF file, or save a copy.':'File sharing is unavailable in this browser. Download or open the PDF.';
+  await renderPdf(file,pages,abort.signal);
+ }catch(e){if(pdfSession!==session||abort.signal.aborted)return;pages.replaceChildren(node('p','muted','Preview unavailable. Use Open PDF to inspect the original file.'));if(!entry.file)status.textContent='Could not verify this PDF. Close and reopen the studio to refresh it.'}
+}
+compactAction($('pdf-preview-share'),'share','Share','Share PDF from preview');$('pdf-preview-share').onclick=()=>{if(pdfSession)void nativeShare(pdfSession.entry,$('pdf-preview-status'))};
+compactAction($('pdf-preview-download'),'download','PDF','Download preview PDF');compactAction($('pdf-preview-original'),'preview','Open PDF','Open original PDF in a new tab');
+
 const disabledFile=label=>{const b=button(label,()=>{},'file-pending');b.disabled=true;b.title='Waiting for verified formatted files';return b};
 let copySequence=0;function copyField(input,label){const value=input.value,request=++copySequence;const fallback=()=>{if(request===copySequence)selectForCopy(input,label)};try{if(navigator.clipboard?.writeText){navigator.clipboard.writeText(value).then(()=>{if(request===copySequence)$('reader-status').textContent=label+' copied'}).catch(fallback);return}}catch{}fallback()}
 function selectForCopy(input,label){input.focus();input.select();if(input.setSelectionRange)input.setSelectionRange(0,input.value.length);$('reader-status').textContent=label+' selected. Use your device’s Copy action.'}
@@ -230,7 +277,7 @@ async function openComparison(r,variant,formatted,trigger,slot,actions){
  }catch(e){if(comparison===c)status.textContent=e.name==='AbortError'?'Comparison cancelled.':e.message||'Comparison unavailable.'}
 }
 compactAction($('compare-edit'),'edit','Edit pack','Edit application pack');$('compare-edit').onclick=()=>{stopComparison();if(rows.has(selected))editPack()};
-function renderReader(){stopComparison();const r=rows.get(selected);if(!r){$('reader').close();return}const j=r.data,f=matchCoverage(j,p.data);$('reader-title').textContent=j.title;renderReaderStatus(r);const body=$('reader-body');body.replaceChildren(node('p','muted',j.company+' · '+(j.location||'Location unspecified')),coverageView(f),node('p','badge',discoveryRank(j,p.data).label),node('p','intro-copy',j.rationale||'Not assessed yet.'));
+function renderReader(){stopComparison();clearPdfEntries();const r=rows.get(selected);if(!r){$('reader').close();return}const j=r.data,f=matchCoverage(j,p.data);$('reader-title').textContent=j.title;renderReaderStatus(r);const body=$('reader-body');body.replaceChildren(node('p','muted',j.company+' · '+(j.location||'Location unspecified')),coverageView(f),node('p','badge',discoveryRank(j,p.data).label),node('p','intro-copy',j.rationale||'Not assessed yet.'));
  const req=node('div');for(const q of opportunity(j,p.data).requirements){const a=node('div','requirement');a.append(node('strong','',q.kind+' · '+(q.state==='unknown'&&requirementCredit(q,p.data)>0?'partial · '+requirementCredit(q,p.data)+'% credit':q.state)),node('p','',q.text));for(const id of q.evidenceIds){const ev=p.data.evidence.find(x=>x.id===id);a.append(node('p','muted',ev?(ev.basis==='cv-backed'?'CV-backed evidence: ':ev.verified?'Candidate-confirmed evidence: ':'Unverified context: ')+ev.claim:'Evidence not available'))}req.append(a)}
  let source=node('div');source.append(node('p','',j.sourceStatus+' · posted '+formatDate(j.postedAt)+' · checked '+formatDate(j.checkedAt)));
  if(j.url){const direct=node('a','source-link','Open original vacancy ↗');direct.href=j.url;direct.target='_blank';direct.rel='noopener noreferrer';body.append(direct)}body.append(expandable('Requirements ('+j.requirements.length+')',section('Required and preferred',req)),expandable('Job description & source',section('Source',source)));body.lastElementChild.append(section('Job description',j.jd||'Open the original source to review the JD.'));
@@ -245,7 +292,7 @@ function renderReader(){stopComparison();const r=rows.get(selected);if(!r){$('re
    const card=section('Resume files'),status=node('p','copy-muted',formatted?'Ready · Original Word design preserved in both files.':template?'Formatted exports are pending the private document worker.':'Attach the original editable Word source to preserve its design.');
    status.setAttribute('role','status');card.append(status);
    const actions=node('div','actions wrap file-actions resume-file-actions');
-   if(formatted)actions.append(compactAction(jobFile(r,'Download Word','resume.docx'),'download','Word','Download Word'),compactAction(jobFile(r,'Download PDF','resume.pdf'),'download','PDF','Download PDF'),compactAction(jobFile(r,'Preview PDF','resume-preview.pdf','',true),'preview','Preview','Preview PDF'));
+   if(formatted)actions.append(compactAction(jobFile(r,'Download Word','resume.docx'),'download','Word','Download Word'),compactAction(jobFile(r,'Download PDF','resume.pdf'),'download','PDF','Download PDF'),...pdfActions(r,'resume',formatted));
    else actions.append(compactAction(disabledFile('Download Word'),'download','Word','Download Word'),compactAction(disabledFile('Download PDF'),'download','PDF','Download PDF'));
    if(!formatted&&variant&&!template)actions.append(compactAction(button('Attach original Word',()=>chooseTemplate(variant)),'upload','Attach Word','Attach original Word'));
    if(!formatted)actions.append(compactAction(jobFile(r,'Download draft text','resume-draft.txt'),'download','Draft text','Download draft text'));
@@ -253,14 +300,14 @@ function renderReader(){stopComparison();const r=rows.get(selected);if(!r){$('re
    if(variant){
     const compare=compactAction(button('Compare resume',()=>openComparison(r,variant,formatted,compare,comparisonSlot,actions)),'diff','Compare','Compare resume');compare.classList.add('diff-open');compare.setAttribute('aria-expanded','false');actions.append(compare);
    }else{const unavailable=compactAction(disabledFile('Compare resume'),'diff','Compare','Compare resume');unavailable.title='No base CV is selected or available';actions.append(unavailable)}
-   card.append(actions,node('p','muted',formatted?'On phone: download to Files, or preview PDF and use Share to save or attach it.':'The Word and PDF buttons become available together when the original-format files are verified.'),comparisonSlot,expandable('Review resume text',node('pre','document-preview',d.resume)));
+   card.append(actions,node('p','muted',formatted?'On phone: use Share to send the PDF or save it to Files.':'The Word and PDF buttons become available together when the original-format files are verified.'),comparisonSlot,expandable('Review resume text',node('pre','document-preview',d.resume)));
    pack.append(card);
   }
   if(d.cover){
    const card=section('Cover letter'),heading=node('div','section-head cover-letter-head'),copy=node('textarea','document-preview cover-letter-text');copy.value=d.cover;copy.readOnly=true;copy.rows=6;copy.setAttribute('aria-label','Cover letter text');heading.append(card.querySelector('h2'),icon('copy','Copy cover letter',()=>copyField(copy,'Cover letter')));card.append(heading);
    const ready=coverFor(r),pending=isCoverPending(r),templateName=ready?.templateName||currentCoverName(),status=node('p','copy-muted',templateName+' · '+(ready?(pending?'Ready · replacement queued':'Ready'):'Word ready; PDF preparing'));status.setAttribute('role','status');card.append(status,copy);
    const actions=node('div','actions wrap file-actions');actions.append(compactAction(jobFile(r,'Download cover letter Word','cover-letter.docx'),'download','Word','Download cover letter Word'));
-   if(ready)actions.append(compactAction(jobFile(r,'Download cover letter PDF','cover-letter.pdf'),'download','PDF','Download cover letter PDF'),compactAction(jobFile(r,'Preview cover letter PDF','cover-preview.pdf','',true),'preview','Preview','Preview cover letter PDF'));
+   if(ready)actions.append(compactAction(jobFile(r,'Download cover letter PDF','cover-letter.pdf'),'download','PDF','Download cover letter PDF'),...pdfActions(r,'cover',ready));
    else actions.append(compactAction(disabledFile('Download cover letter PDF'),'download','PDF','Download cover letter PDF'),compactAction(disabledFile('Preview cover letter PDF'),'preview','Preview','Preview cover letter PDF'));
    if(ready&&!pending)actions.append(compactAction(button('Regenerate cover letter',()=>regenerateCover(r)),'refresh','Regenerate','Regenerate cover letter with current template'));
    card.append(actions);pack.append(card)
