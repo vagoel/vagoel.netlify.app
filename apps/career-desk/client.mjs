@@ -16,7 +16,7 @@ const button=(text,fn,cls='')=>{const b=node('button',cls,text);b.type='button';
 const icon=(k,title,fn)=>{const b=button('',fn,'icon-action '+(k==='delete'?'danger':''));b.title=title;b.setAttribute('aria-label',title);b.innerHTML=svg(k);return b};
 const list=s=>String(s??'').split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
 const formatDate=s=>s?new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit',timeZone:'UTC'}).format(new Date(s)):'Unknown';
-let p={id:'profile',revision:0,data:profile(emptyProfile)},rows=new Map(),view='opportunities',scope='active',loaded=false,busy=false,selected=null,selectedTags=[],index=new Fuse([]),tagIndex=new TagSearchIndex([]),limit=40,saveAction=null,deleteAction=null,pending=[],assets=new Map(),pendingTemplates=new Map();
+let p={id:'profile',revision:0,data:profile(emptyProfile)},rows=new Map(),view='opportunities',scope='active',loaded=false,busy=false,selected=null,selectedTags=[],index=new Fuse([]),tagIndex=new TagSearchIndex([]),limit=40,saveAction=null,editorReady=()=>true,deleteAction=null,pending=[],assets=new Map(),pendingTemplates=new Map();
 let opportunityLayout='cards';try{const layout=localStorage.getItem('career-opportunity-layout');if(['cards','list'].includes(layout))opportunityLayout=layout}catch{}
 const workerTarget=document.body.dataset.workerTarget==='true'?new URLSearchParams(location.search).get('worker'):'';
 function scopedURL(path,after=''){const params=new URLSearchParams();if(after)params.set('after',after);if(workerTarget)params.set('worker',workerTarget);return path+(params.size?'?'+params:'')}
@@ -65,8 +65,9 @@ const field=(name,label,value='',type='text',wide=false,opts=[])=>{
 };
 function formFields(fields){const grid=node('div','form-grid');grid.append(...fields);return grid}
 function statusControl(value){const control=field('status','Application status',value,'select',false,statuses);control.className='status-control';return control}
-function showEditor(title,fields,fn,headerField=null){if(!loaded)return;const slot=$('editor-status-control');slot.replaceChildren(...(headerField?[headerField]:[]));slot.hidden=!headerField;saveAction=fn;$('save').textContent='Save';$('editor-title').textContent=title;$('editor-fields').replaceChildren(fields);$('editor-status').textContent='';$('editor').showModal();$('editor-title').focus({preventScroll:true})}
-$('editor-form').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;$('save').disabled=true;try{await saveAction(Object.fromEntries(new FormData(e.currentTarget)),e.currentTarget);$('editor').close();if($('reader').open&&selected)renderReader();announce(['Scan companies','Check job'].includes($('save').textContent)?'Private workspace · no automatic sends':'Saved privately')}catch(err){$('editor-status').textContent=err.message}finally{busy=false;$('save').disabled=false}};
+function syncEditorSave(){$('save').disabled=busy||!editorReady()}
+function showEditor(title,fields,fn,headerField=null,ready=()=>true){if(!loaded)return;const slot=$('editor-status-control');slot.replaceChildren(...(headerField?[headerField]:[]));slot.hidden=!headerField;saveAction=fn;editorReady=ready;$('save').textContent='Save';$('editor-title').textContent=title;$('editor-fields').replaceChildren(fields);$('editor-status').textContent='';syncEditorSave();$('editor').showModal();$('editor-title').focus({preventScroll:true})}
+$('editor-form').onsubmit=async e=>{e.preventDefault();if(busy||!editorReady())return;busy=true;syncEditorSave();try{await saveAction(Object.fromEntries(new FormData(e.currentTarget)),e.currentTarget);$('editor').close();if($('reader').open&&selected)renderReader();announce(['Scan companies','Check job'].includes($('save').textContent)?'Private workspace · no automatic sends':'Saved privately')}catch(err){$('editor-status').textContent=err.message}finally{busy=false;syncEditorSave()}};
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
 const templateFor=id=>assets.get(templateId(id)),packFor=r=>{const t=templateFor(r.data.draft?.resumeVariantId),a=assets.get(packId(r.id));return t&&a&&a.draftHash===r.draftHash&&a.templateHash===t.templateHash?a:null};
 async function fileBase64(file,limit){if(!file||file.size<1||file.size>limit)throw Error('Choose a file within '+Math.floor(limit/1000)+' KB.');return encode(new Uint8Array(await file.arrayBuffer()))}
@@ -179,17 +180,22 @@ $('profile-file').onchange=async()=>{const f=$('profile-file').files[0];$('profi
 $('edit-profile').onclick=()=>{const fields=formFields(Object.entries(profileLabels).map(([k,l])=>field(k,l,Array.isArray(p.data[k])?p.data[k].join(', '):p.data[k],k==='summary'?'textarea':k==='schedule'?'time':k==='linkedinUrl'?'url':'text',k==='summary')));const label=node('label','inline-check wide'),check=node('input');check.type='checkbox';check.name='dailyDiscovery';check.checked=p.data.dailyDiscovery;label.append(check,' Automatic daily discovery');fields.append(label);showEditor('Profile & preferences',fields,async data=>{for(const k of listFields)data[k]=list(data[k]);await saveProfile({...p.data,...data,dailyDiscovery:data.dailyDiscovery==='on'})})};
 function editResumeVariant(r={}){
  const id=r.id||crypto.randomUUID(),grid=formFields([]),nameField=field('name','Variant name',r.name),textField=field('text','Resume text',r.text,'textarea',true);
- const name=nameField.querySelector('input'),text=textField.querySelector('textarea'),upload=node('div','wide resume-upload-panel'),file=node('input'),status=node('p','muted'),use=button('Use extracted text',()=>{if(extracted)text.value=extracted;use.hidden=true;status.textContent='Resume text updated from the selected file.'});
+ const name=nameField.querySelector('input'),text=textField.querySelector('textarea'),upload=node('div','wide resume-upload-panel'),file=node('input'),status=node('p','muted'),use=button('Use extracted text',()=>{if(extracted)text.value=extracted;use.hidden=true;status.textContent='Resume text updated from the selected file.';syncEditorSave()});
  let extractingFile=false,extracted='',wordFile=null;
+ const resumeContent=()=>text.value.trim()||extracted;
+ const resumeName=()=>name.value.trim()||'Pasted resume';
+ const ready=()=>!extractingFile&&!!resumeContent()&&resumeContent().length<=22000&&resumeName().length<=200;
+ name.maxLength=200;text.maxLength=22000;
+ for(const input of [name,text])input.addEventListener('input',syncEditorSave);
  file.type='file';file.id='resume-upload-file';file.accept='.pdf,.docx,.txt,.md';file.hidden=true;file.setAttribute('aria-label','Resume file');use.hidden=true;
  const choose=compactAction(button('Upload resume file',()=>file.click()),'upload','Upload resume file','Upload resume file');
  const actions=node('div','actions wrap');actions.append(choose,use);
  status.setAttribute('role','status');status.textContent='PDF, DOCX or text up to 10 MB. An editable DOCX up to 600 KB can also be attached as the formatting template.';
  upload.append(node('strong','','Upload a resume'),actions,file,status);
- grid.append(upload,nameField,textField,node('p','muted wide','Upload a readable file, paste the resume text, or provide both. A file is not required if text is supplied. The name is filled from the filename if left empty.'));
+ grid.append(upload,nameField,textField,node('p','muted wide','Upload a readable file, paste the resume text, or provide both. A file is not required if text is supplied. If left empty, the name comes from the filename or defaults to Pasted resume.'));
  file.onchange=async()=>{
-  const f=file.files[0];file.value='';if(!f||extractingFile)return;
-  extractingFile=true;choose.disabled=true;$('save').disabled=true;wordFile=null;extracted='';use.hidden=true;status.textContent='Reading '+f.name+' privately…';
+  const f=file.files[0];file.value='';if(!f||extractingFile||busy)return;
+  extractingFile=true;choose.disabled=true;wordFile=null;extracted='';syncEditorSave();use.hidden=true;status.textContent='Reading '+f.name+' privately…';
   try{
    const t=await readCv(f);if(!grid.isConnected||!$('editor').open)return;
    extracted=t;if(!name.value.trim())name.value=f.name.slice(0,200);
@@ -200,15 +206,15 @@ function editResumeVariant(r={}){
     else status.textContent+=' Original Word exceeds the 600 KB template limit; text can still be saved.';
    }
   }catch(e){if(grid.isConnected)status.textContent=e.message+' Paste readable resume text to continue.'}
-  finally{extractingFile=false;if(grid.isConnected&&$('editor').open){choose.disabled=false;$('save').disabled=false}}
+  finally{extractingFile=false;if(grid.isConnected&&$('editor').open){choose.disabled=false;syncEditorSave()}}
  };
  showEditor(r.id?'Edit resume':'Add resume',grid,async d=>{
   if(extractingFile)throw Error('Wait until the file has been read.');
-  const value=String(d.text||'').trim()||extracted;if(!value)throw Error('Upload a readable resume file or paste the resume text.');
-  const cv={id,name:String(d.name||'').trim()||'Pasted resume',text:value};
+  const value=resumeContent();if(!ready())throw Error('Upload a readable resume file or paste the resume text.');
+  const cv={id,name:resumeName(),text:value};
   await saveProfile({...p.data,resumes:[...p.data.resumes.filter(x=>x.id!==id),cv]});
   if(wordFile){try{await attachTemplate(cv,wordFile)}catch(e){throw Error('Resume text saved privately. The original Word attachment failed; click Save to retry, or attach it from the resume card.')}render()}
- });
+ },null,ready);
 }
 function editProfileItem(type,r={}){
  if(type==='resume')return editResumeVariant(r);
