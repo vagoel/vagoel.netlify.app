@@ -13,17 +13,18 @@ export class CareerService{
  async apply(c,{worker=true}={}){if(!c||typeof c!=='object'||!Number.isInteger(c.revision)||c.revision<0)throw new DeskError('Invalid command');
  if(!worker&&['start-discovery','complete-discovery','fail-discovery','save-formatted-resume','save-formatted-cover'].includes(c.action))throw new DeskError('Only the authorized worker may perform this operation',403);
  const now=new Date().toISOString();
- if(['get-cover-template','save-cover-template','set-cover-template-active'].includes(c.action)){
+ if(['get-cover-template','save-cover-template','set-cover-template-active','set-cover-template-style'].includes(c.action)){
   const existing=await this.repository.get(COVER_TEMPLATE);
-  if(c.action==='get-cover-template'){if(!existing)throw new DeskError('No custom cover template attached',404);return existing}
+  if(c.action==='get-cover-template'){if(!existing?.data?.docx)throw new DeskError('No custom cover template attached',404);return existing}
   if((existing?.revision??0)!==c.revision)throw new DeskError('Cover template changed. Refresh and retry.',409);
-  if(c.action==='set-cover-template-active'){
-   if(!existing||typeof c.data?.active!=='boolean')throw new DeskError('Choose a cover template first');
-   return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{...existing.data,active:c.data.active}},c.revision))
+  if(c.action==='set-cover-template-active'||c.action==='set-cover-template-style'){
+   const style=c.action==='set-cover-template-active'?(typeof c.data?.active==='boolean'?(c.data.active?'custom':'professional'):''):c.data?.style;
+   if(!['professional','editorial','custom'].includes(style)||style==='custom'&&!existing?.data?.docx)throw new DeskError('Choose an available cover template');
+   return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{...existing?.data,style,active:style==='custom'}},c.revision))
   }
   const name=String(c.data?.name||'').trim();if(!name.toLowerCase().endsWith('.docx')||name.length>200)throw new DeskError('Choose a DOCX cover letter template');
   const bytes=validateCoverTemplate(decode(c.data.docx,MAX_TEMPLATE));
-  return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{name,active:true,templateHash:await hash(bytes),size:bytes.length,docx:c.data.docx}},c.revision))
+  return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{name,style:'custom',active:true,templateHash:await hash(bytes),size:bytes.length,docx:c.data.docx}},c.revision))
  }
  if(['get-formatted-cover','get-cover-source','request-cover-format','save-formatted-cover'].includes(c.action)){
   const r=validId(c.id)?await this.repository.get(c.id):null;

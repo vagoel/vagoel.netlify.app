@@ -26,8 +26,40 @@ export function professionalCover({name,headline,contact,date,company,location,r
  const address=[para(date,{size:20,after:170}),para('Hiring Team',{bold:true,after:55}),para([company,location].filter(Boolean).join(' · '),{after:230}),para('Re: '+role,{size:25,bold:true,color:'18365E',after:190})].join('');
  return packageWord(xmlDoc(header+address+bodyLines(body).map(x=>para(x,{after:140})).join('')));
 }
+// The two built-ins share the same source-backed body; style preference is
+// workspace-local and never changes previously published artifacts.
+export function coverStyle(asset){
+ const d=asset?.data??asset??{};
+ if(d.style==='editorial')return 'editorial';
+ if(d.style==='professional')return 'professional';
+ return d.templateHash&&d.active!==false&&d.active!==0?'custom':'professional';
+}
+export const coverStyleName=asset=>coverStyle(asset)==='editorial'?'Editorial':coverStyle(asset)==='custom'?(asset?.data??asset).name:'Professional default';
+const editorialFont='<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>';
+function editorialPara(value,{size=21,bold=false,italic=false,color='161616',before=0,after=0,line=288,right=0}={}){
+ const contents=String(value??'').split(/\r?\n/).map(t=>'<w:t xml:space="preserve">'+esc(t)+'</w:t>').join('<w:br/>');
+ return '<w:p><w:pPr><w:spacing w:before="'+before+'" w:after="'+after+'" w:line="'+line+'" w:lineRule="auto"/>'+(right?'<w:ind w:right="'+right+'"/>':'')+'</w:pPr><w:r><w:rPr>'+editorialFont+(bold?'<w:b/>':'')+(italic?'<w:i/>':'')+'<w:color w:val="'+color+'"/><w:sz w:val="'+size+'"/></w:rPr>'+contents+'</w:r></w:p>';
+}
+function editorialName(value){
+ const words=String(value??'').trim().split(/\s+/);if(words.length<2)return words[0]||'';
+ const at=words.length-1;return words.slice(0,at).join(' ')+'\n'+words[at];
+}
+export function editorialCover({name,headline,contact,date,company,location,role,body}){
+ const displayName=String(name??'').includes('{{')?name:editorialName(name);
+ const nameSize=String(name??'').includes('{{')?72:Math.max(48,Math.min(72,Math.floor(72*17/Math.max(17,...String(displayName).split('\n').map(x=>x.length)))));
+ const headlineText=String(headline??'').replace(/\s*\|\s*/g,'\n');
+ const table='<w:tbl><w:tblPr><w:tblW w:w="9524" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="6576"/><w:gridCol w:w="2948"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="6576" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+editorialPara(displayName,{size:nameSize,bold:true,color:'000000',line:240,right:1360})+'</w:tc><w:tc><w:tcPr><w:tcW w:w="2948" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+editorialPara(headlineText,{size:20,color:'414141',before:60,after:80})+(contact?editorialPara(contact,{size:20,color:'414141'}):'')+'</w:tc></w:tr></w:tbl>';
+ const address=editorialPara(date,{before:740,after:680})+editorialPara('Hiring Team',{bold:true,line:260})+editorialPara(company,{color:'414141',line:260})+editorialPara(location,{color:'414141',after:140,line:260})+editorialPara(role,{italic:true,color:'414141',after:500});
+ const lines=bodyLines(body),letter=lines.map((x,i)=>editorialPara(x,{after:i>=lines.length-2?140:220,italic:i===lines.length-1&&x===name})).join('');
+ const xml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="'+NS+'"><w:background w:color="F3F0E9"/><w:body>'+table+address+letter+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1077" w:right="1191" w:bottom="1020" w:left="1191"/></w:sectPr></w:body></w:document>';
+ const parts=unzipSync(packageWord(xml));
+ parts['[Content_Types].xml']=strToU8(contentTypes.replace('</Types>','<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>'));
+ parts['word/_rels/document.xml.rels']=strToU8(docRels.replace('</Relationships>','<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'));
+ parts['word/settings.xml']=strToU8('<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="'+NS+'"><w:displayBackgroundShape/></w:settings>');
+ return zipSync(parts,{level:6,mtime:new Date('2000-01-01T00:00:00Z')});
+}
 const placeholders={candidate_name:'name',headline:'headline',contact:'contact',date:'date',company:'company',location:'location',role:'role'};
-export function coverTemplateSample(){return professionalCover({name:'{{candidate_name}}',headline:'{{headline}}',contact:'{{contact}}',date:'{{date}}',company:'{{company}}',location:'{{location}}',role:'{{role}}',body:'{{cover_letter}}'})}
+export function coverTemplateSample(style='professional'){return (style==='editorial'?editorialCover:professionalCover)({name:'{{candidate_name}}',headline:'{{headline}}',contact:'{{contact}}',date:'{{date}}',company:'{{company}}',location:'{{location}}',role:'{{role}}',body:'{{cover_letter}}'})}
 const paragraph=/<w:p(?=[\s>])[^>]*>[\s\S]*?<\/w:p>/g,txt=/<w:t(?=[\s>])[^>]*>([\s\S]*?)<\/w:t>/g;
 const pText=p=>[...p.matchAll(txt)].map(m=>unesc(m[1])).join('');
 function replaceToken(p,token,value){
@@ -56,9 +88,9 @@ export function fillCoverTemplate(bytes,details){
 }
 export async function coverSource(repository,row,p){
  const d=row?.data?.draft;if(!d?.cover)throw new DeskError('Cover letter draft is not available',404);
- const storedTemplate=await repository.get(COVER_TEMPLATE),tpl=storedTemplate?.data.active===false?null:storedTemplate,date=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'long',year:'numeric',timeZone:p.timezone||'UTC'}).format(new Date(row.updatedAt));
+ const storedTemplate=await repository.get(COVER_TEMPLATE),style=coverStyle(storedTemplate),tpl=style==='custom'?storedTemplate:null,date=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'long',year:'numeric',timeZone:p.timezone||'UTC'}).format(new Date(row.updatedAt));
  const details={name:p.name,headline:p.headline,contact:p.coverContact||p.linkedinUrl,date,company:row.data.company,location:row.data.location,role:row.data.title,body:d.cover};
- const bytes=tpl?fillCoverTemplate(decode(tpl.data.docx,MAX_TEMPLATE),details):professionalCover(details);
+ const bytes=tpl?fillCoverTemplate(decode(tpl.data.docx,MAX_TEMPLATE),details):style==='editorial'?editorialCover(details):professionalCover(details);
  if(bytes.length>MAX_TEMPLATE)throw new DeskError('Generated cover letter exceeds storage limit');
- return {bytes,sourceHash:await hash(bytes),templateHash:tpl?.data.templateHash||'professional-default-v1',templateName:tpl?.data.name||'Professional default'};
+ return {bytes,sourceHash:await hash(bytes),templateHash:tpl?.data.templateHash||(style==='editorial'?'editorial-v1':'professional-default-v1'),templateName:coverStyleName(storedTemplate)};
 }

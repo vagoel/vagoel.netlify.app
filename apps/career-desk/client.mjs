@@ -7,7 +7,7 @@ import {emptyProfile,profile,fit,matchCoverage,opportunity,dedupKeys,statuses,ta
 import {readCv,readDocxParagraphs} from './cv.mjs';
 import {buildComparison} from './resume-comparison.mjs';
 import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,hash,templateId,packId} from './resume-assets.mjs';
-import {COVER_TEMPLATE,coverPackId,coverSignature,coverPending} from './cover-letter.mjs';
+import {COVER_TEMPLATE,coverPackId,coverSignature,coverPending,coverStyle,coverStyleName} from './cover-letter.mjs';
 const BASE='/tools/career-desk',$=id=>document.getElementById(id),node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};
 const icons={refresh:'<path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6"/>',diff:'<path d="M8 3v18M5 7h6M16 3h4v18h-4M14 9h4m-2-2v4m-2 5h4"/>',play:'<path d="m8 5 12 7-12 7V5Z"/>',check:'<path d="m5 12 4 4L19 6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',print:'<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3"/><rect x="7" y="14" width="10" height="7" rx="1"/><path d="M17 11h1"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',preview:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',edit:'<path d="M16 3l5 5-12 12-6 1 1-6L16 3Z"/><path d="m13.5 5.5 5 5M4 15l5 5"/>',delete:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'};
 const svg=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[k]+'</svg>';
@@ -81,26 +81,32 @@ let copySequence=0;function copyField(input,label){const value=input.value,reque
 function selectForCopy(input,label){input.focus();input.select();if(input.setSelectionRange)input.setSelectionRange(0,input.value.length);$('reader-status').textContent=label+' selected. Use your device’s Copy action.'}
 function readOnlyField(label,value,multi=false){const wrapper=node('label','label mail-field');wrapper.append(node('span','',label));const el=node(multi?'textarea':'input');el.value=value;el.readOnly=true;el.setAttribute('aria-label',label);if(multi)el.rows=5;wrapper.append(el);return {wrapper,el}}
 function templateStatus(cv){const t=templateFor(cv.id),el=node('div','template-status');el.append(node('p','muted',t?'Original editable Word attached · '+t.name:'No editable Word source attached'));el.append(node('p','muted','The Word template preserves export formatting. Replacing it keeps your saved CV text unchanged.'));const actions=node('div','actions wrap');actions.append(compactAction(button(t?'Replace template':'Attach original Word',()=>chooseTemplate(cv)),'upload',t?'Replace template':'Attach template',t?'Replace template':'Attach original Word'));if(t)actions.append(compactAction(originalLink(cv),'download','Original Word','Download original'));el.append(actions);return el}
-const customCover=()=>assets.get(COVER_TEMPLATE),customActive=()=>!!customCover()&&customCover().active!==false&&customCover().active!==0;
+const coverPreference=()=>assets.get(COVER_TEMPLATE),customCover=()=>coverPreference()?.templateHash?coverPreference():null,currentCoverStyle=()=>coverStyle(coverPreference()),currentCoverName=()=>coverStyleName(coverPreference());
 const coverFor=r=>{const a=assets.get(coverPackId(r.id));return a?.pdfHash&&a.draftHash===r.coverHash?a:null};
 const isCoverPending=r=>coverPending(r,assets.get(coverPackId(r.id)));
-async function updateCoverTemplate(active){if(busy)return;busy=true;try{const old=customCover();if(!old)return;const a=await api({action:'set-cover-template-active',revision:old.revision,data:{active}});assets.set(a.id,a);render();announce('Cover letter template preference saved. Existing exported letters are unchanged.')}catch(e){announce(e.message)}finally{busy=false}}
+async function updateCoverTemplate(style){if(busy)return;busy=true;try{const a=await api({action:'set-cover-template-style',revision:coverPreference()?.revision??0,data:{style}});assets.set(a.id,a);render();announce('Cover letter template preference saved. Existing exported letters are unchanged.')}catch(e){announce(e.message)}finally{busy=false}}
 function chooseCoverTemplate(){
  const input=node('input');input.type='file';input.accept='.docx';input.hidden=true;document.body.append(input);
- input.onchange=async()=>{const f=input.files[0];input.remove();if(!f||busy)return;busy=true;try{const a=await api({action:'save-cover-template',revision:customCover()?.revision??0,data:{name:f.name,docx:await fileBase64(f,MAX_TEMPLATE)}});assets.set(a.id,a);render();announce('Cover template saved privately and selected for future letters.')}catch(e){announce(e.message)}finally{busy=false}};
+ input.onchange=async()=>{const f=input.files[0];input.remove();if(!f||busy)return;busy=true;try{const a=await api({action:'save-cover-template',revision:coverPreference()?.revision??0,data:{name:f.name,docx:await fileBase64(f,MAX_TEMPLATE)}});assets.set(a.id,a);render();announce('Cover template saved privately and selected for future letters.')}catch(e){announce(e.message)}finally{busy=false}};
  input.click();
 }
 function renderCoverTemplates(){
- const el=$('cover-template-cards');if(!el)return;const t=customCover(),active=customActive(),def=node('article','soft-card cover-template-card'),head=node('div','section-head'),actions=node('div','actions wrap');
- head.append(node('h3','','Professional default'),node('span','badge',active?'Available':'Current template'));def.append(head,node('p','muted','A clean business letter styled to complement your resume, with your name, role, contact line, date and employer.'));
- actions.append(compactAction(fileLink('Preview default','cover-templates/default/preview.html','',true),'preview','Preview default','Preview default cover letter'),compactAction(fileLink('Download sample','cover-templates/default/original.docx'),'download','Download sample','Download editable cover template sample'));
- if(active)actions.append(compactAction(button('Use default',()=>updateCoverTemplate(false)),'check','Use default','Use professional default'));
- def.append(actions);
- const custom=node('article','soft-card cover-template-card'),ch=node('div','section-head'),ca=node('div','actions wrap');ch.append(node('h3','','Use my own template'));if(t)ch.append(node('span','badge',active?'Current template':'Saved template'));custom.append(ch,node('p','muted',t?t.name:'Upload an editable Word template with your preferred letterhead, type and colors.'));
- custom.append(node('p','muted','Use the editable sample or add a standalone {{cover_letter}} paragraph for the complete letter. Existing rendered letters remain unchanged unless regenerated.'));
+ const el=$('cover-template-cards');if(!el)return;const t=customCover(),active=currentCoverStyle();
+ function builtIn(style,route,title,description){
+  const card=node('article','soft-card cover-template-card'),head=node('div','section-head'),actions=node('div','actions wrap');
+  head.append(node('h3','',title),node('span','badge',active===style?'Current template':'Available'));card.append(head,node('p','muted',description));
+  const label=style==='professional'?'default':'Editorial';
+  actions.append(compactAction(fileLink('Preview '+label,'cover-templates/'+route+'/preview.html','',true),'preview','Preview','Preview '+label+' cover letter'),compactAction(fileLink('Download sample','cover-templates/'+route+'/original.docx'),'download','Word sample',style==='professional'?'Download editable cover template sample':'Download Editorial cover template sample'));
+  if(active!==style)actions.append(compactAction(button('Use template',()=>updateCoverTemplate(style)),'check','Use template',style==='professional'?'Use professional default':'Use Editorial cover letter template'));
+  card.append(actions);return card;
+ }
+ const def=builtIn('professional','default','Professional default','A clean business letter with a subtle navy letterhead and traditional typography.');
+ const editorial=builtIn('editorial','editorial','Editorial','Warm ivory paper, a refined 36 pt name and airy two-column letterhead.');
+ const custom=node('article','soft-card cover-template-card'),ch=node('div','section-head'),ca=node('div','actions wrap');ch.append(node('h3','','Use my own template'));if(t)ch.append(node('span','badge',active==='custom'?'Current template':'Saved template'));custom.append(ch,node('p','muted',t?t.name:'Upload an editable Word template with your preferred letterhead, type and colors.'));
+ custom.append(node('p','muted','Use the editable sample or add a standalone {{cover_letter}} paragraph. Existing rendered letters remain unchanged unless regenerated.'));
  ca.append(compactAction(button(t?'Replace template':'Upload template',chooseCoverTemplate),'upload',t?'Replace template':'Upload template',t?'Replace cover letter template':'Upload cover letter template'));
- if(t){ca.append(compactAction(fileLink('Original Word','cover-templates/custom/original.docx'),'download','Original Word','Download custom cover letter template'));if(!active)ca.append(compactAction(button('Use template',()=>updateCoverTemplate(true)),'check','Use template','Use custom cover letter template'))}
- custom.append(ca);el.replaceChildren(def,custom);
+ if(t){ca.append(compactAction(fileLink('Original Word','cover-templates/custom/original.docx'),'download','Original Word','Download custom cover letter template'));if(active!=='custom')ca.append(compactAction(button('Use template',()=>updateCoverTemplate('custom')),'check','Use template','Use custom cover letter template'))}
+ custom.append(ca);el.replaceChildren(def,editorial,custom);
 }
 async function regenerateCover(r){if(busy)return;busy=true;try{const a=await api({action:'request-cover-format',id:r.id,revision:r.revision});assets.set(a.id,a);renderReader();$('reader-status').textContent='Cover letter regeneration queued. Current downloads remain available.'}catch(e){$('reader-status').textContent=e.message}finally{busy=false}}
 function renderProfile(){const panel=node('article','soft-card profile-panel');panel.append(node('h2','',p.data.name||'Your professional profile'),node('p','muted',p.data.headline||'Add role tracks, locations and candidate evidence.'));const dl=node('dl');for(const [k,label] of Object.entries(profileLabels)){if(['name','headline'].includes(k))continue;const item=node('div');item.append(node('dt','',label),node('dd','',Array.isArray(p.data[k])?p.data[k].join(' · ')||'Not set':p.data[k]||'Not set'));dl.append(item)}panel.append(dl);$('profile-content').replaceChildren(panel);$('edit-profile').disabled=$('profile-import').disabled=!loaded;
@@ -211,7 +217,7 @@ function renderReader(){stopComparison();const r=rows.get(selected);if(!r){$('re
   }
   if(d.cover){
    const card=section('Cover letter'),heading=node('div','section-head cover-letter-head'),copy=node('textarea','document-preview cover-letter-text');copy.value=d.cover;copy.readOnly=true;copy.rows=6;copy.setAttribute('aria-label','Cover letter text');heading.append(card.querySelector('h2'),icon('copy','Copy cover letter',()=>copyField(copy,'Cover letter')));card.append(heading);
-   const ready=coverFor(r),pending=isCoverPending(r),templateName=ready?.templateName||(customActive()?customCover().name:'Professional default'),status=node('p','copy-muted',templateName+' · '+(ready?(pending?'Ready · replacement queued':'Ready'):'Word ready; PDF preparing'));status.setAttribute('role','status');card.append(status,copy);
+   const ready=coverFor(r),pending=isCoverPending(r),templateName=ready?.templateName||currentCoverName(),status=node('p','copy-muted',templateName+' · '+(ready?(pending?'Ready · replacement queued':'Ready'):'Word ready; PDF preparing'));status.setAttribute('role','status');card.append(status,copy);
    const actions=node('div','actions wrap file-actions');actions.append(compactAction(jobFile(r,'Download cover letter Word','cover-letter.docx'),'download','Word','Download cover letter Word'));
    if(ready)actions.append(compactAction(jobFile(r,'Download cover letter PDF','cover-letter.pdf'),'download','PDF','Download cover letter PDF'),compactAction(jobFile(r,'Preview cover letter PDF','cover-preview.pdf','',true),'preview','Preview','Preview cover letter PDF'));
    else actions.append(compactAction(disabledFile('Download cover letter PDF'),'download','PDF','Download cover letter PDF'),compactAction(disabledFile('Preview cover letter PDF'),'preview','Preview','Preview cover letter PDF'));
@@ -296,7 +302,7 @@ function renderCoverWorker(){
  const select=$('cover-format-job');if(!select)return;const prior=select.value||coverSelection;select.replaceChildren();
  for(const r of rows.values())if(isCoverPending(r)){const o=node('option','',r.data.title+' · '+r.data.company);o.value=r.id;select.append(o)}
  if([...select.options].some(x=>x.value===prior))select.value=prior;coverSelection=select.value;const r=rows.get(coverSelection),link=$('cover-format-source');
- $('cover-format-context').value=JSON.stringify(r?{id:r.id,revision:r.revision,title:r.data.title,company:r.data.company,draftHash:r.coverHash,cover:r.data.draft.cover,templateName:customActive()?customCover().name:'Professional default'}:null,null,2);
+ $('cover-format-context').value=JSON.stringify(r?{id:r.id,revision:r.revision,title:r.data.title,company:r.data.company,draftHash:r.coverHash,cover:r.data.draft.cover,templateName:currentCoverName()}:null,null,2);
  if(r){link.href=scopedURL(BASE+'/documents/'+r.id+'/cover-source.docx');link.removeAttribute('aria-disabled')}else{link.removeAttribute('href');link.setAttribute('aria-disabled','true')}
  $('cover-format-publish').disabled=!r;
 }

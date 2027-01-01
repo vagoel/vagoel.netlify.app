@@ -53,6 +53,11 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   assert.deepEqual(await repo.get('profile'),beforeReplacement);const replacedDownload=await download(link('Download original'));assert.equal(replacedDownload.suggestedFilename(),'replacement.docx');assert.deepEqual(fs.readFileSync(await replacedDownload.path()),replacementWord);
 
   await txt('Professional default').waitFor();const coverSample=await download(link('Download editable cover template sample'));const coverSampleBytes=fs.readFileSync(await coverSample.path());assert.equal(coverSampleBytes.readUInt32LE(0),0x04034b50);
+  await txt('Editorial').waitFor();const editorialSample=await download(link('Download Editorial cover template sample'));assert.equal(fs.readFileSync(await editorialSample.path()).readUInt32LE(0),0x04034b50);
+  await btn('Use Editorial cover letter template').click();await txt('Cover letter template preference saved. Existing exported letters are unchanged.').waitFor();assert.equal((await repo.get('cover-template:default')).data.style,'editorial');
+  await btn('Use professional default').waitFor();assert.match(await $('cover-template-cards').innerText(),/Editorial\s+Current template/);
+  for(const width of [1440,768,390,320]){await page.setViewportSize({width,height:844});assert.ok(await $('cover-template-cards').evaluate(e=>e.scrollWidth<=e.clientWidth+1));}await page.setViewportSize({width:1440,height:900});
+  await btn('Use professional default').click();await txt('Cover letter template preference saved. Existing exported letters are unchanged.').waitFor();
   const coverChooser=page.waitForEvent('filechooser');await btn('Upload cover letter template').click();await (await coverChooser).setFiles({name:'custom-cover.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:coverSampleBytes});await txt('Cover template saved privately and selected for future letters.').waitFor();
   await btn('Use professional default').click();await txt('Cover letter template preference saved. Existing exported letters are unchanged.').waitFor();await btn('Use custom cover letter template').click();await btn('Use professional default').waitFor();
   await snap('cover-template');
