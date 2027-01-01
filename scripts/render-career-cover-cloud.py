@@ -36,12 +36,17 @@ def word_paragraphs(path):
                                 for t in p.getElementsByTagNameNS(W,'*') if t.localName in ('t','tab','br','cr') and own(t) is p)))]
 def verify_text(paragraphs,pdf,env):
     for mode in ([],['-layout'],['-raw']):
-        remaining=norm(run(['pdftotext',*mode,pdf,'-'],env))
-        for para in paragraphs:
-            i=remaining.find(para)
-            if i<0:break
-            remaining=remaining[:i]+' '+remaining[i+len(para):]
-        else:return len(paragraphs)
+        extracted=run(['pdftotext',*mode,pdf,'-'],env)
+        # PDF text extraction can split an existing hard hyphen at a physical
+        # line break. Preserve the hyphen; never remove or insert a character.
+        joined=re.sub(r'(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)', '-', extracted)
+        for candidate in (extracted,joined):
+            remaining=norm(candidate)
+            for para in paragraphs:
+                i=remaining.find(para)
+                if i<0:break
+                remaining=remaining[:i]+' '+remaining[i+len(para):]
+            else:return len(paragraphs)
     raise ValueError('PDF does not preserve every complete cover letter paragraph')
 def main():
     arg=argparse.ArgumentParser()
