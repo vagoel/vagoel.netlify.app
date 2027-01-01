@@ -1,4 +1,4 @@
-import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis,preparedDraft} from './model.mjs';
+import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis,preparedDraft,mergeCvEvidence} from './model.mjs';
 import {MAX_TEMPLATE,MAX_PACK,encode,decode,validateWord,validatePDF,assertTemplatePreserved,hash,signature,templateId,packId,assetMetadata} from './resume-assets.mjs';
 import {assertQuantifiedDraftFacts,sourceParagraphs} from './resume-facts.mjs';
 import {COVER_TEMPLATE,coverPackId,coverSignature,coverSource,validateCoverTemplate} from './cover-letter.mjs';
@@ -119,14 +119,17 @@ export class CareerService{
    await this.repository.save({id:row.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},row.revision);
    return this.saveState(s,{...old,state:'completed',completedAt:now,note:'Application draft ready for your review.'},now)
   }
-  const {jobs,sourceCount,note}=discoveryResults(c.data,p,old.mode),records=await this.all(),keys=new Map();for(const r of records)for(const k of dedupKeys(r.data))keys.set(k,r);
-  let newCount=0,duplicateCount=0;
+  const backed=mergeCvEvidence(p,c.data?.evidence),{jobs,sourceCount,note}=discoveryResults(c.data,backed,old.mode),records=await this.all(),keys=new Map();for(const r of records)for(const k of dedupKeys(r.data))keys.set(k,r);
+  let newCount=0,duplicateCount=0,profileRevision=stored?.revision??0;
+  // Additive, exact source-backed evidence only; no profile facts, CV text, or
+  // existing evidence are overwritten by the discovery worker.
+  if(backed.evidence.length!==p.evidence.length){const updated=await this.repository.save({id:'profile',kind:'profile',canonical:null,updatedAt:now,data:backed},profileRevision);profileRevision=updated.revision}
   for(const j of jobs){
    if(p.excludedCompanies.some(x=>x.toLowerCase()===j.company.toLowerCase()))continue;
-   const k=dedupKeys(j),matches=[...new Set(k.map(x=>keys.get(x)).filter(Boolean))];if(matches.length){duplicateCount++;if(matches.length===1){const r=matches[0];if(j.checkedAt>=r.data.checkedAt&&j.sourceStatus==='open'){const data={...r.data,checkedAt:j.checkedAt,sourceStatus:'open',researchPriority:j.researchPriority==='unrated'?r.data.researchPriority:j.researchPriority,rationale:r.data.rationale||j.rationale};const saved=await this.repository.save({id:r.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},r.revision);for(const key of dedupKeys(saved.data))keys.set(key,saved)}}continue}
+   const k=dedupKeys(j),matches=[...new Set(k.map(x=>keys.get(x)).filter(Boolean))];if(matches.length){duplicateCount++;if(matches.length===1){const r=matches[0];if(j.checkedAt>=r.data.checkedAt&&j.sourceStatus==='open'){const requirements=r.data.requirements.map(q=>{if(q.state!=='unknown')return q;const match=j.requirements.find(next=>next.text===q.text&&next.kind===q.kind&&next.state==='met');return match??q});const data={...r.data,requirements,checkedAt:j.checkedAt,sourceStatus:'open',researchPriority:j.researchPriority==='unrated'?r.data.researchPriority:j.researchPriority,rationale:r.data.rationale||j.rationale};const saved=await this.repository.save({id:r.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},r.revision);for(const key of dedupKeys(saved.data))keys.set(key,saved)}}continue}
    const r=await this.repository.save({id:crypto.randomUUID(),kind:'opportunity',canonical:dedupKey(j),externalKey:externalKey(j),updatedAt:now,data:j},0);for(const key of k)keys.set(key,r);newCount++;
   }
-  return this.saveState(s,{...old,state:'completed',completedAt:now,lastDailyAt:old.mode==='daily'?now:old.lastDailyAt,newCount,duplicateCount,sourceCount,note},now)
+  return this.saveState(s,{...old,state:'completed',completedAt:now,lastDailyAt:old.mode==='daily'?now:old.lastDailyAt,profileRevision,newCount,duplicateCount,sourceCount,note},now)
  }
  throw new DeskError('Unknown action');
  }
