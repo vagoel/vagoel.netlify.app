@@ -36,6 +36,7 @@ ${multiWorker&&!workerTarget?'<section id="worker-users" class="worker-panel"><h
 </div><div class="worker-footer"><span class="muted">Private workspace · no automatic sends</span><button type="button" data-close="worker" class="compact-file">Done</button></div></dialog>
 <dialog id="editor" aria-labelledby="editor-title"><form id="editor-form"><div class="dialog-head"><h2 id="editor-title" tabindex="-1"></h2><div class="actions header-dialog-actions"><div id="editor-status-control" hidden></div><button type="button" data-close="editor" aria-label="Close editor">×</button></div></div><div id="editor-fields"></div><div class="dialog-footer"><span id="editor-status" role="status" class="muted"></span><button type="button" data-close="editor">Cancel</button><button class="primary" type="submit" id="save">Save</button></div></form></dialog>
 <dialog id="reader" class="drawer" aria-labelledby="reader-title"><div class="dialog-head"><div><p class="muted">Application studio</p><h2 id="reader-title" tabindex="-1"></h2></div><div class="actions header-dialog-actions"><div id="reader-status-control"></div><button id="reader-edit" title="Edit opportunity" aria-label="Edit opportunity"></button><button id="reader-delete" title="Delete opportunity" aria-label="Delete opportunity"></button><button data-close="reader" aria-label="Close application studio">×</button></div></div><div id="reader-body"></div><div class="dialog-footer"><span id="reader-status" role="status" class="muted"></span><details id="draft-options" class="action-menu upward"><summary>More options <span aria-hidden="true">⌃</span></summary><div class="action-popover"><button id="draft-task">Export tailoring task</button><button id="draft-import">Import draft JSON</button><button id="edit-pack">Edit application pack</button></div></details><input id="draft-file" type="file" accept=".json,application/json" hidden><button id="prepare-pack" class="primary">Prepare application</button></div></dialog>
+<dialog id="resume-compare" aria-labelledby="compare-title"><div class="dialog-head compare-head"><div><p class="eyebrow">Application studio / Resume files</p><h2 id="compare-title" tabindex="-1">Compare resume</h2><p id="compare-job" class="muted"></p></div><button type="button" class="icon-action" data-close="resume-compare" aria-label="Close resume comparison" title="Close">×</button></div><div id="compare-actions" class="actions wrap file-actions compare-actions"></div><div id="compare-body"></div><div class="dialog-footer compare-footer"><span class="muted">Review changes before applying.</span><button type="button" id="compare-edit">Edit pack</button><button type="button" data-close="resume-compare" class="primary">Done</button></div></dialog>
 <dialog id="portable" aria-labelledby="portable-title"><div class="dialog-head"><h2 id="portable-title">Portable workspace</h2><button data-close="portable" aria-label="Close">×</button></div><p class="muted">Exports contain private candidate information. Share only with an authorized AI or recipient. Import accepts verified opportunity results; existing records are not overwritten.</p><div class="actions wrap"><button id="export-all">Download workspace JSON</button><button id="export-md">Download Markdown</button><button id="import-results" class="primary">Import results</button><input id="import-file" type="file" accept=".json,application/json" hidden></div><p id="import-status" role="status" class="muted"></p><div id="import-preview"></div><button id="confirm-import" class="primary" hidden>Import selected results</button></dialog>
 <dialog id="confirm" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm deletion</h2><p id="confirm-copy" class="muted"></p><div class="dialog-footer"><button data-close="confirm">Cancel</button><button id="confirm-delete" class="danger">Delete</button></div></dialog>
 </body></html>`}
@@ -130,6 +131,67 @@ dialog:focus,dialog:focus-visible{outline:none}
 #worker .worker-footer{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 22px;border-top:1px solid var(--line);font-size:12px}
 #worker-message:empty,#format-message:empty{display:none}
 @media(max-width:640px){#worker[open]{width:calc(100% - 16px);max-height:calc(100dvh - 16px);border-radius:14px}#worker .worker-head,#worker .worker-footer{padding:10px 14px}#worker-body{padding:15px 14px;gap:14px;scrollbar-gutter:auto}.worker-summary{grid-template-columns:1fr}.worker-metric{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 8px;padding:11px}.worker-metric strong{text-align:right}.worker-metric small{grid-column:1/-1}.worker-file-grid{grid-template-columns:1fr}#worker .worker-head h2{font-size:21px}}
+
+/* Resume review: one comparison panel, split on desktop and stacked inside the studio on smaller screens. */
+:root{--diff-add-bg:#e4f2e7;--diff-add-ink:#245f3b;--diff-add-mark:#c2e2c9;--diff-del-bg:#fae7e7;--diff-del-ink:#922f35;--diff-del-mark:#f2bfc2}
+:root[data-theme=dark]{--diff-add-bg:#19332c;--diff-add-ink:#a0dfba;--diff-add-mark:#345a42;--diff-del-bg:#39282e;--diff-del-ink:#f4b2b0;--diff-del-mark:#654047}
+#resume-compare[open]{display:flex;flex-direction:column;overflow:hidden;padding:0;max-width:none;width:min(1320px,calc(100% - 32px));max-height:calc(100dvh - 32px);margin:auto;border:1px solid var(--line);border-radius:18px}
+#resume-compare .compare-head,#resume-compare .compare-footer{position:static;flex:none;padding:16px 24px;border-bottom:1px solid var(--line)}
+#resume-compare .compare-head{align-items:flex-start;justify-content:space-between}
+#resume-compare .compare-head h2{font-size:clamp(23px,3vw,30px);margin:0;line-height:1.2;letter-spacing:-.035em}
+#compare-job{margin:6px 0 0;overflow-wrap:anywhere}
+#resume-compare .compare-head button{width:44px;height:44px;font-size:25px;color:var(--secondary);background:transparent}
+#resume-compare .compare-actions{padding:6px 24px;border-bottom:1px solid var(--line);flex:none}
+#compare-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
+#resume-compare .compare-footer{border-bottom:0;border-top:1px solid var(--line);justify-content:flex-end;gap:8px}
+#resume-compare .compare-footer>span{margin-right:auto;font-size:13px}
+.resume-comparison{min-width:0;display:grid;gap:12px;border-top:1px solid var(--line);padding-top:14px;margin-top:8px}
+#resume-compare .resume-comparison{border:0;padding:0;margin:0}
+.resume-comparison h3,.resume-comparison h4,.resume-comparison p{margin:0}
+.diff-panel-title{font-size:20px;letter-spacing:-.025em}
+#resume-compare .diff-inline-heading{display:none}.diff-inline-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.diff-inline-close{flex:none;width:44px;height:44px;font-size:24px;color:var(--secondary);background:transparent}
+.diff-source,.diff-note{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.diff-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.diff-stats,.diff-tools,.diff-nav-group{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.diff-stat{display:inline-flex;border-radius:7px;background:var(--surface);color:var(--secondary);padding:5px 9px;font-size:12px;font-weight:650}
+.diff-stat.diff-added,.diff-cell.diff-added{background:var(--diff-add-bg);color:var(--diff-add-ink)}
+.diff-stat.diff-removed,.diff-cell.diff-removed{background:var(--diff-del-bg);color:var(--diff-del-ink)}
+.diff-toggle{padding:5px 8px;min-height:44px;color:var(--secondary);font-size:13px;margin:0;align-items:center}
+.diff-toggle input{flex:none;margin:0 4px 0 0}
+.diff-nav{min-height:44px;padding:6px 8px;color:var(--secondary);font-size:13px}
+.diff-counter{font-size:12px;min-width:42px;text-align:center}
+.diff-headings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.diff-column{display:grid;gap:4px;padding:15px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card-surface);min-width:0;overflow-wrap:anywhere}
+.diff-column strong{font-size:16px}.diff-column span{font-size:13px}
+.diff-grid{border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.diff-group{min-width:0;scroll-margin:12px}
+.diff-hunk{background:var(--surface);color:var(--secondary);padding:8px 13px;font-size:13px;font-weight:650}
+.diff-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);min-width:0}
+.diff-cell{display:flex;align-items:flex-start;gap:8px;padding:11px 12px;min-width:0;line-height:1.6;overflow-wrap:anywhere}
+.diff-cell+.diff-cell{border-inline-start:1px solid var(--line)}
+.diff-cell-body{flex:1;min-width:0}
+.diff-gutter{min-width:25px;text-align:right;font-variant-numeric:tabular-nums;color:var(--secondary);font-size:12px;padding-top:2px}
+.diff-sign{min-width:11px;font-weight:700;text-align:center}
+.diff-content{white-space:pre-wrap;font-size:14px}
+.diff-content mark{font:inherit;color:inherit;border-radius:3px;padding:1px 0}
+.diff-removed mark{background:var(--diff-del-mark);text-decoration:line-through;text-decoration-thickness:1px}
+.diff-added mark{background:var(--diff-add-mark)}
+.diff-cell-label{display:none;font-size:12px;font-weight:650;margin-bottom:3px}
+.diff-unchanged{border-top:1px solid var(--line)}
+.diff-unchanged summary{cursor:pointer;min-height:44px;padding:12px 14px;color:var(--secondary);background:var(--card-surface);font-size:13px}
+.diff-no-change{padding:18px;color:var(--secondary)}
+.diff-open[aria-expanded=true]{background:var(--surface);color:var(--focus)}
+.diff-inline[hidden]{display:none!important}
+@media(max-width:640px){.resume-file-actions{gap:3px}.resume-file-actions .compact-file{padding-inline:6px;gap:5px}}
+@media(max-width:899px){
+ .resume-comparison{gap:10px}.diff-panel-title{font-size:18px}
+ .diff-headings{grid-template-columns:1fr;gap:6px}.diff-column{padding:8px 10px;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:6px}
+ .diff-column strong{font-size:13px}.diff-column span{font-size:12px}
+ .diff-row{grid-template-columns:minmax(0,1fr)}.diff-cell+.diff-cell{border-inline-start:0;border-top:1px solid var(--line)}
+ .diff-cell{padding:9px 10px;gap:5px}.diff-cell-label{display:block}.diff-gutter{display:none}.diff-cell.diff-empty{display:none}.diff-cell.diff-unchanged.diff-after{display:none}
+ .diff-content{font-size:13px}.diff-hunk{padding:7px 10px}
+}
+@media(forced-colors:active){.diff-cell.diff-added,.diff-cell.diff-removed{border:1px solid CanvasText}.diff-content mark{border-bottom:1px dashed CanvasText}}
 
 @media print{body>*:not(#reader){display:none!important}#reader{position:static;display:block;width:100%;max-height:none;height:auto;border:0;color:#111;background:#fff;overflow:visible}#reader[open]{display:block;overflow:visible}#reader-body{overflow:visible}#reader .dialog-head,#reader .dialog-footer,#reader button,#reader .reader-section:not(.print-target){display:none!important}.print-target{display:block!important;border:0}.document-preview{max-height:none;background:none;overflow:visible}}
 `+Array.from({length:101},(_,n)=>".coverage-"+n+"{background:conic-gradient(var(--focus) "+n+"%,var(--line) 0)}").join("")+"\n@media(forced-colors:active){.match-ring{background:Canvas!important;border:2px solid GrayText}}";
