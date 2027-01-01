@@ -167,10 +167,18 @@ test('private original template and formatted exports retain source styles and r
  const saved=await s.apply(command);assert.ok(saved.docxHash&&saved.pdfHash);assert.equal('pdf' in saved,false);
  assert.equal((await s.apply({action:'get-formatted-resume',id:row.id,revision:0})).data.pdf,pdf);
  const feed=await s.list();assert.equal(feed.records[0].draftHash,draftHash);assert.equal(feed.assets.length,2);assert.ok(feed.assets.every(a=>!('docx' in a)&&!('pdf' in a)));assert.doesNotMatch(JSON.stringify(feed),new RegExp(src.slice(0,70)));
+ const beforeProfile=await repo.get('profile'),beforeJob=await repo.get(row.id),replacement=word('Replacement original');
+ const nextTemplate=await s.apply({action:'save-template',id:'cv1',revision:t.revision,data:{name:'replacement.docx',docx:replacement}});
+ assert.notEqual(nextTemplate.templateHash,t.templateHash);assert.deepEqual(await repo.get('profile'),beforeProfile);assert.deepEqual(await repo.get(row.id),beforeJob);
+ assert.equal((await s.apply({action:'get-template',id:'cv1',revision:0})).data.docx,replacement);
+ await assert.rejects(s.apply({action:'get-formatted-resume',id:row.id,revision:0}),/not ready/);await assert.rejects(s.apply(command),/Draft or template changed/);
+ await assert.rejects(s.apply({action:'remove-template',id:'cv1',revision:nextTemplate.revision}),/Unknown action/);
+ assert.equal((await s.list()).assets.length,2);
  const edited=await s.apply({action:'save-job',id:row.id,revision:row.revision,data:{...row.data,draft:{...draft,resume:'Changed'}}});
  await assert.rejects(s.apply({action:'get-formatted-resume',id:row.id,revision:0}),/not ready/);await assert.rejects(s.apply(command),/Draft or template changed/);
  await s.apply({action:'delete-job',id:row.id,revision:edited.revision});assert.equal((await s.list()).assets.length,1);
- await s.apply({action:'remove-template',id:'cv1',revision:t.revision});assert.equal((await s.list()).assets.length,0);
+ await s.apply({action:'save-profile',revision:beforeProfile.revision,data:{...beforeProfile.data,resumes:[]}});
+ assert.equal((await s.list()).assets.length,0);
 });
 
 
