@@ -112,7 +112,7 @@ export function discoveryResults(v={},p=emptyProfile,mode='daily'){
 
 export function preparedDraft(v,p,job){
  const draft=opportunity({...job,draft:v},p).draft;
- if(!draft?.resume||!draft.cover||!draft.email||!draft.subject)fail('Prepare a résumé, cover letter and email draft');
+ if(!draft?.resume||!draft.cover||!draft.email||!draft.subject)fail('Prepare a resume, cover letter and email draft');
  if(draft.recipient)fail('Leave recipient blank until the candidate verifies it');
  if(p.resumes.length&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('Select an existing CV variant');
  if(draft.resumeVariantId&&!p.resumes.some(r=>r.id===draft.resumeVariantId))fail('CV variant not found');
