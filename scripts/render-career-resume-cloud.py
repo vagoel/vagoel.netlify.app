@@ -66,14 +66,18 @@ def verify_pdf_facts(claims, pdf, env):
     # PDF reading order may differ from Word; accept a real extracted text
     # layout only if every full source statement is present once per occurrence.
     for mode in ([], ["-layout"], ["-raw"]):
-        remaining = normalize(run(["pdftotext", *mode, pdf, "-"], env))
-        for claim in claims:
-            i = remaining.find(claim)
-            if i < 0:
-                break
-            remaining = remaining[:i] + " " + remaining[i+len(claim):]
-        else:
-            return len(claims)
+        extracted = run(["pdftotext", *mode, pdf, "-"], env)
+        # Preserve existing hard hyphens across physical PDF line breaks.
+        joined = re.sub(r'(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)', '-', extracted)
+        for candidate in (extracted, joined):
+            remaining = normalize(candidate)
+            for claim in claims:
+                i = remaining.find(claim)
+                if i < 0:
+                    break
+                remaining = remaining[:i] + " " + remaining[i+len(claim):]
+            else:
+                return len(claims)
     raise ValueError("Quantified CV facts cannot be verified in the actual PDF text; inspect and repair layout/content before publication")
 
 def main():
