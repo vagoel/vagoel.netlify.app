@@ -3,7 +3,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=process.env.CAREER_BROWSER||'chromium',origin='https://www.vagoel.com',base='/tools/career-desk';
 (async()=>{
  const {gateway}=await import('../apps/career-desk/gateway.mjs'),{MemoryCareerRepository}=await import('../apps/career-desk/repository.mjs'),{CareerService}=await import('../apps/career-desk/service.mjs');
- const {zip}=await import('../apps/career-desk/documents.mjs');const fixtureWord=(text,achievement='Delivered reporting')=>Buffer.from(zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles/>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Professional summary</w:t></w:r></w:p><w:p><w:r><w:t>'+text+'</w:t></w:r></w:p><w:p><w:r><w:t>Experience</w:t></w:r></w:p><w:p><w:r><w:t>'+achievement+'</w:t></w:r></w:p><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:body></w:document>'}));const sourceWord=fixtureWord('Synthetic source'),formattedWord=fixtureWord('Synthetic formatted source','Delivered analytics reporting'),formattedPDF=Buffer.from('%PDF-1.4\nSynthetic PDF\n%%EOF');
+ // Valid two-page PDF fixture with distinct vector shapes (no external resources).
+ const fixturePDF=()=>{let result='%PDF-1.4\n',offsets=[0];const stream=content=>'<< /Length '+Buffer.byteLength(content)+' >>\nstream\n'+content+'\nendstream';const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> /Contents 5 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> /Contents 6 0 R >>',stream('0.2 0.4 0.7 rg 50 650 450 100 re f'),stream('0.7 0.4 0.2 rg 50 500 450 140 re f')];objects.forEach((o,i)=>{offsets.push(Buffer.byteLength(result));result+=(i+1)+' 0 obj\n'+o+'\nendobj\n'});const xref=Buffer.byteLength(result);result+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';return Buffer.from(result)};
+ const {zip}=await import('../apps/career-desk/documents.mjs');const fixtureWord=(text,achievement='Delivered reporting')=>Buffer.from(zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles/>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Professional summary</w:t></w:r></w:p><w:p><w:r><w:t>'+text+'</w:t></w:r></w:p><w:p><w:r><w:t>Experience</w:t></w:r></w:p><w:p><w:r><w:t>'+achievement+'</w:t></w:r></w:p><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:body></w:document>'}));const sourceWord=fixtureWord('Synthetic source'),formattedWord=fixtureWord('Synthetic formatted source','Delivered analytics reporting'),formattedPDF=fixturePDF();
  const repo=new MemoryCareerRepository(),s=new CareerService(repo),ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test';
  await s.apply({action:'save-profile',revision:0,data:{name:'Example Candidate',schedule:'05:00',timezone:'Asia/Dubai',headline:'Technology & transformation leader',summary:'Synthetic testing profile. No real candidate information.',roles:['Technical delivery','Data and analytics'],locations:['Abu Dhabi','Dubai'],seniority:['Senior','Lead'],industries:['Financial services'],workMode:['Hybrid','On-site'],evidence:[{id:'example-1',source:'Synthetic CV',claim:'Led enterprise platform delivery.',verified:true},{id:'context-2',source:'Synthetic CV',claim:'Data transformation programme experience.',verified:false}],resumes:[{id:'example-resume',name:'Delivery CV',text:'Example Candidate\nSynthetic testing material only.'}]}});
  const today=new Date().toISOString().slice(0,10);
@@ -13,6 +15,10 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
  const browser=await playwright[engine].launch({headless:true,downloadsPath:path.resolve('.scratch','career-downloads')});
  const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true}),errors=[],external=[];
  page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.violations=[];document.addEventListener('securitypolicyviolation',e=>window.violations.push(e.violatedDirective+' '+e.blockedURI+' '+e.sourceFile+':'+e.lineNumber+' '+e.sample+' '+(e.target?.outerHTML||'').slice(0,200)+' '+document.activeElement?.outerHTML.slice(0,120)+' '+document.querySelector('dialog[open]')?.id+' '+performance.now().toFixed(0)))});
+ // Stub only the OS bridge; exercise real authenticated HTTP retrieval, SHA checks,
+ // PDF.js rendering, user activation and exact File payload across all browser engines.
+ const shareStub=()=>{window.shareMode='ok';window.shares=[];Object.defineProperty(navigator,'canShare',{configurable:true,value:d=>window.shareMode!=='unsupported'&&d.files?.length===1&&d.files[0].type==='application/pdf'});Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{const active=navigator.userActivation?.isActive??true;if(window.shareMode==='cancel')throw new DOMException('Cancelled','AbortError');if(window.shareMode==='reject')throw new DOMException('Unavailable','NotAllowedError');window.shares.push({name:d.files[0].name,type:d.files[0].type,bytes:Array.from(new Uint8Array(await d.files[0].arrayBuffer())),url:d.url??null,active})}})};
+ await page.addInitScript(shareStub);
  // Use an actual loopback HTTP server so WebKit native downloads do not bypass a route mock.
  const http=require('node:http'),requests=[];const server=http.createServer(async(req,res)=>{try{
   const u=new URL(req.url,origin),chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -123,12 +129,27 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   assert.equal(await page.getByLabel('Email subject',{exact:true}).inputValue(),'Application');assert.equal(await page.getByLabel('Email body',{exact:true}).inputValue(),'Synthetic email draft');
   await btn('Copy subject').click();await btn('Copy body').click();assert.match(await $('reader-status').innerText(),/copied|selected/);
   const letter=await download(link('Download cover letter Word'));assert.match(letter.suggestedFilename(),/-cover-letter\.docx$/);assert.deepEqual(fs.readFileSync(await letter.path()),coverSourceBytes);await btn('Copy cover letter').click();await page.waitForFunction(()=>/Cover letter (copied|selected)/.test(document.querySelector('#reader-status').textContent));const coverPDF=await download(link('Download cover letter PDF'));assert.deepEqual(fs.readFileSync(await coverPDF.path()),formattedPDF);assert.match(await link('Preview cover letter PDF').getAttribute('href'),/cover-preview\.pdf$/);await link('Download cover letter PDF').scrollIntoViewIfNeeded();await snap('cover-letter-mobile');
+  // Verify direct Share and in-app preview for both files, with no URL leakage.
+  const shareChecks=async(target,kind,name)=>{
+   const share=target.getByRole('button',{name:'Share '+kind+' PDF',exact:true}),preview=target.getByRole('link',{name:kind==='resume'?'Preview PDF':'Preview cover letter PDF',exact:true}),viewer=target.locator('#pdf-preview');
+   await preview.click();await viewer.getByRole('button',{name:'Share PDF from preview'}).waitFor();await viewer.locator('canvas').nth(1).waitFor();assert.equal(await viewer.locator('canvas').count(),2);assert.equal(await viewer.locator('figcaption').last().innerText(),'Page 2 of 2');
+   if(process.env.CAREER_SCREENSHOTS==='1')await target.screenshot({path:'.scratch/native-share-'+engine+'-'+kind.replace(/ /g,'-')+'-'+(await target.viewportSize()).width+'.png',caret:'initial'});
+   assert.ok(await viewer.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.querySelector('#pdf-preview-pages').scrollWidth<=e.querySelector('#pdf-preview-pages').clientWidth+1));
+   await viewer.getByRole('button',{name:'Share PDF from preview'}).click();await target.waitForFunction(n=>window.shares.some(s=>s.name.endsWith(n)),name);
+   const payload=await target.evaluate(()=>window.shares.at(-1));assert.ok(payload.name.endsWith(name));assert.equal(payload.type,'application/pdf');assert.equal(payload.url,null);assert.equal(payload.active,true);assert.deepEqual(Buffer.from(payload.bytes),formattedPDF);
+   await viewer.getByRole('button',{name:'Close PDF preview'}).click();await viewer.waitFor({state:'hidden'});await share.click();await target.waitForFunction(n=>window.shares.filter(s=>s.name.endsWith(n)).length>=2,name);assert.equal(await viewer.isVisible(),false);
+  };
+  await shareChecks(page,'resume','-resume.pdf');await shareChecks(page,'cover letter','-cover-letter.pdf');
+  const viewer=$('pdf-preview');await page.evaluate(()=>window.shareMode='unsupported');await btn('Share resume PDF').click();await viewer.getByText('File sharing is unavailable in this browser. Download or open the PDF.').waitFor();assert.equal(await viewer.getByRole('button',{name:'Share PDF from preview'}).isEnabled(),false);const fallback=await download(viewer.getByRole('link',{name:'Download preview PDF'}));assert.deepEqual(fs.readFileSync(await fallback.path()),formattedPDF);await viewer.getByRole('button',{name:'Close PDF preview'}).click();
+  await page.evaluate(()=>window.shareMode='cancel');await btn('Share resume PDF').click();assert.equal(await viewer.isVisible(),false);await page.evaluate(()=>window.shareMode='ok');
+  // Share never updates or publishes application data.
+  assert.deepEqual(await repo.get('profile'),beforeCompare);assert.deepEqual(await repo.assets(),beforeAssets);
   const email=await download(link('Download email text'));assert.match(fs.readFileSync(await email.path(),'utf8'),/Subject: Application\r\n\r\nSynthetic email draft/);
   const pack=await download(link('Download application pack'));const {unzipSync}=await import('fflate');const contents=unzipSync(fs.readFileSync(await pack.path()));assert.deepEqual(Buffer.from(contents['resume.docx']),formattedWord);assert.deepEqual(Buffer.from(contents['resume.pdf']),formattedPDF);assert.deepEqual(Buffer.from(contents['cover-letter.docx']),coverSourceBytes);assert.deepEqual(Buffer.from(contents['cover-letter.pdf']),formattedPDF);
   await snap('mobile-verified-downloads');
   if(engine==='webkit'){
    const iphone=await browser.newContext({...playwright.devices['iPhone 13'],acceptDownloads:true});
-   const phone=await iphone.newPage();
+   await iphone.addInitScript(shareStub);const phone=await iphone.newPage();
    try{
     await iphone.route('**/*',r=>new URL(r.request().url()).origin===testOrigin?r.continue():r.abort());
     await phone.goto(testOrigin+base);await phone.getByRole('button',{name:'Technical Delivery Lead',exact:true}).click();
@@ -140,8 +161,9 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
     await phone.getByRole('button',{name:'Compare resume',exact:true}).tap();await phone.locator('#inline-resume-compare').getByText('Verified Word files · Original to tailored · Text only',{exact:true}).waitFor();
     assert.equal(await phone.locator('#resume-compare').isVisible(),false);assert.match(await phone.locator('#inline-resume-compare').innerText(),/Delivered analytics reporting/);await phone.getByRole('button',{name:'Compare resume',exact:true}).tap();
 
+    await shareChecks(phone,'resume','-resume.pdf');await shareChecks(phone,'cover letter','-cover-letter.pdf');
     if(process.env.CAREER_SCREENSHOTS==='1'){await pdfAnchor.scrollIntoViewIfNeeded();await phone.screenshot({path:'.scratch/career-webkit-iphone-downloads.png',caret:'initial'})}
-    console.log('iPhone 13 WebKit touch context PASS · exact DOCX/PDF bytes, email compose URL');
+    console.log('iPhone 13 WebKit touch context PASS · exact DOCX/PDF bytes, PDF preview and mocked native file sharing, email compose URL');
    }finally{await iphone.close()}
   }
   await page.setViewportSize({width:1440,height:900});await $('draft-options').locator('summary').click();
