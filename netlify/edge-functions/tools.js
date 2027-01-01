@@ -17,7 +17,7 @@ export default async function handler(request,context){
  if(path===CAREER_BASE||path.startsWith(CAREER_BASE+'/')){
   const query=createD1Query({accountId:Netlify.env.get('CAREER_D1_ACCOUNT_ID'),databaseId:Netlify.env.get('CAREER_D1_DATABASE_ID'),token:Netlify.env.get('CAREER_D1_TOKEN')});
   const identityUser=await resolveCareerIdentity(context.user,ownerEmail,getIdentityUser);
-  return careerGateway(request,{user:context.user,identityUser,ownerEmail,collaboratorEmail,signIn:()=>redirectToSignIn({redirectPath:CAREER_BASE}),repository:query?new SqlCareerRepository(query):null});
+  return careerGateway(request,{user:context.user,identityUser,ownerEmail,collaboratorEmail,signIn:()=>redirectToSignIn({redirectPath:CAREER_BASE}),repository:query?new SqlCareerRepository(query):null,multiWorker:true});
  }
  if(path===LEARNING_BASE||path.startsWith(LEARNING_BASE+'/')){
   const query=createD1Query({accountId:Netlify.env.get('LEARNING_D1_ACCOUNT_ID'),databaseId:Netlify.env.get('LEARNING_D1_DATABASE_ID'),token:Netlify.env.get('LEARNING_D1_TOKEN')});
