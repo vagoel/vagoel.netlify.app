@@ -39,7 +39,7 @@ export async function exportFile(service,group,id,name){
   const files={};if(d.resume){try{const {word,pdf}=await pair(service,id);files['resume.docx']=word;files['resume.pdf']=pdf}catch(e){if(!(e instanceof DeskError)||e.status!==409)throw e;files['resume-draft.txt']=d.resume}}
   if(d.cover)files['cover-letter.docx']=docx(d.cover);
   if(d.email)files['email.txt']=emailText(d);
-  files['README.txt']='Drafts only. Review facts and submit yourself. Attach files manually.'+(files['resume-draft.txt']?' Formatted résumé is not ready; text draft included.':'');
+  files['README.txt']='Drafts only. Review facts and submit yourself. Attach files manually.'+(files['resume-draft.txt']?' Formatted resume is not ready; text draft included.':'');
   return file(prefix+'-application-pack.zip','application/zip',zip(files));
  }
  throw missing();

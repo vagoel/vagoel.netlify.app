@@ -37,14 +37,14 @@ test('CSRF, origin, query and method deny',async()=>{
  assert.equal((await get('/api?x=1')).status,404);assert.equal((await get('/private.json')).status,404);
  assert.equal((await gateway(new Request(origin+base+'/api',{method:'DELETE'}),auth)).status,405)
 });
-test('CRUD profile and opportunities, conflict protection, dedup, candidate shares only isolated workspace',async()=>{
+test('CRUD profile and opportunities, conflict protection and per-user dedup',async()=>{
  const initial=await (await get()).json();assert.equal(initial.profile.revision,0);assert.deepEqual(initial.records,[]);
  let r=await post({action:'save-profile',revision:0,data:{name:'Synthetic candidate',evidence:[evidence],roles:['Delivery leadership'],locations:['UAE']}});assert.equal(r.status,200);assert.equal((await r.json()).revision,1);
- r=await post({action:'save-job',revision:0,data:job},candidate);assert.equal(r.status,200);let item=await r.json();assert.equal(item.data.requirements[0].state,'met');
+ r=await post({action:'save-job',revision:0,data:job});assert.equal(r.status,200);let item=await r.json();assert.equal(item.data.requirements[0].state,'met');
  assert.equal((await post({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/123?utm_source=another'}})).status,409);
  assert.equal((await post({action:'save-job',id:item.id,revision:0,data:job})).status,409);
  r=await post({action:'save-job',id:item.id,revision:1,data:{...item.data,status:'Shortlisted',draft:{resume:'Synthetic proof',cover:'Draft only',email:'Please review',recipient:'someone@example.test',subject:'Draft',evidenceIds:['claim-1']}}});assert.equal(r.status,200);item=await r.json();assert.equal(item.revision,2);
- assert.equal((await (await get('/api',candidate)).json()).records[0].data.status,'Shortlisted');
+ assert.deepEqual((await (await get('/api',candidate)).json()).records,[]);
  assert.equal((await post({action:'delete-job',id:item.id,revision:1})).status,409);assert.equal((await post({action:'delete-job',id:item.id,revision:2})).status,200);assert.deepEqual((await (await get()).json()).records,[]);
 });
 test('matching cannot credit unverified evidence; closed and excluded sources excluded',()=>{
@@ -85,9 +85,9 @@ test('onboarding accepts any single source without inventing roles, suggests CV-
 });
 test('authenticated discovery queue, owner-only worker, source verification, dedup, resume and profile analysis',async()=>{
  const repo=new MemoryCareerRepository(),a={...auth,repository:repo},b={...candidate,repository:repo};
- let r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},b);assert.equal(r.status,400);
- await post({action:'save-profile',revision:0,data:{summary:'Synthetic delivery CV',roles:['Delivery'],locations:['UAE'],onboarded:true}},b);
- r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},b);assert.equal(r.status,200);let d=await r.json();assert.equal(d.data.state,'queued');
+ let r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},a);assert.equal(r.status,400);
+ await post({action:'save-profile',revision:0,data:{summary:'Synthetic delivery CV',roles:['Delivery'],locations:['UAE'],onboarded:true}},a);
+ r=await post({action:'request-discovery',revision:0,data:{mode:'daily'}},a);assert.equal(r.status,200);let d=await r.json();assert.equal(d.data.state,'queued');
  assert.equal((await post({action:'start-discovery',revision:d.revision},b)).status,403);
  r=await post({action:'start-discovery',revision:d.revision},a);assert.equal(r.status,200);d=await r.json();assert.equal(d.data.state,'running');
  assert.equal((await post({action:'complete-discovery',revision:d.revision,runId:'wrong',data:{opportunities:[],sourceCount:1}},a)).status,409);
@@ -96,8 +96,8 @@ test('authenticated discovery queue, owner-only worker, source verification, ded
  r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{opportunities:[{...job,researchPriority:'promising'},job],sourceCount:2}},a);assert.equal(r.status,200);d=await r.json();assert.equal(d.data.newCount,1);assert.equal(d.data.duplicateCount,1);assert.ok(d.data.lastDailyAt);
  const result=await(await get('/api',a)).json();assert.equal(result.records.length,1);assert.equal(result.discovery.data.state,'completed');assert.equal(result.records[0].data.researchPriority,'promising');
  assert.equal((await get('/api',{...anonymous,repository:repo})).status,401);
- const row=await repo.get('profile');await post({action:'save-profile',revision:row.revision,data:{linkedinUrl:'https://www.linkedin.com/in/example/',onboarded:false}},b);
- r=await post({action:'request-discovery',revision:d.revision,data:{mode:'profile'}},b);d=await r.json();assert.equal(d.data.mode,'profile');
+ const row=await repo.get('profile');await post({action:'save-profile',revision:row.revision,data:{linkedinUrl:'https://www.linkedin.com/in/example/',onboarded:false}},a);
+ r=await post({action:'request-discovery',revision:d.revision,data:{mode:'profile'}},a);d=await r.json();assert.equal(d.data.mode,'profile');
  d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
  r=await post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{analysis:{summary:'Public synthetic profile',roles:['Delivery'],headline:'Project manager'}}},a);assert.equal(r.status,200);assert.deepEqual((await r.json()).data.analysis.roles,['Delivery']);
 });
@@ -111,17 +111,17 @@ test('CV coverage separates confirmed, CV-linked, gaps and unknown criteria',asy
  assert.equal(matchCoverage({...job,requirements:[{text:'Undocumented',kind:'required',state:'unknown',evidenceIds:[]}]},p).percent,null);
 });
 
-test('application preparation is queued by candidate, owner completes only selected job and preserves existing work',async()=>{
+test('application preparation is queued by owner, worker completes only selected job and preserves existing work',async()=>{
  const repo=new MemoryCareerRepository(),a={...auth,repository:repo},b={...candidate,repository:repo};
  const p={summary:'Synthetic candidate',roles:['Delivery'],locations:['UAE'],onboarded:true,evidence:[evidence,{id:'u',claim:'Unconfirmed',source:'CV',verified:false}],resumes:[{id:'cv-1',name:'Delivery CV',text:'Synthetic delivery experience'}]};
- await post({action:'save-profile',revision:0,data:p},b);
- const row=await(await post({action:'save-job',revision:0,data:job},b)).json();
- const otherRow=await(await post({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/456'}},b)).json();
+ await post({action:'save-profile',revision:0,data:p},a);
+ const row=await(await post({action:'save-job',revision:0,data:job},a)).json();
+ const otherRow=await(await post({action:'save-job',revision:0,data:{...job,url:'https://example.test/jobs/456'}},a)).json();
  const draft={resume:'Synthetic CV',cover:'Synthetic cover',email:'Synthetic email',subject:'Application',recipient:'',resumeVariantId:'cv-1',evidenceIds:['claim-1']};
- assert.equal((await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:'bad'}},b)).status,400);
- let d=await(await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:row.id}},b)).json();
+ assert.equal((await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:'bad'}},a)).status,400);
+ let d=await(await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:row.id}},a)).json();
  assert.equal(d.data.state,'queued');assert.equal(d.data.mode,'tailor');assert.equal(d.data.opportunityRevision,row.revision);
- assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'daily'}},b)).status,409);
+ assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'daily'}},a)).status,409);
  assert.equal((await post({action:'start-discovery',revision:d.revision},b)).status,403);
  d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
  const complete=(v,actor=a)=>post({action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{draft:v}},actor);
@@ -132,10 +132,10 @@ test('application preparation is queued by candidate, owner completes only selec
  assert.equal((await complete({...draft,cover:''})).status,400);
  let response=await complete(draft);assert.equal(response.status,200);d=await response.json();assert.equal(d.data.state,'completed');assert.equal(d.data.lastDailyAt,'');
  assert.equal((await repo.get(row.id)).data.draft.resumeVariantId,'cv-1');assert.equal((await repo.get(row.id)).data.status,'Draft ready');assert.equal((await repo.get(otherRow.id)).data.draft,null);
- assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:row.id}},b)).status,409);
- d=await(await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:otherRow.id}},b)).json();
+ assert.equal((await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:row.id}},a)).status,409);
+ d=await(await post({action:'request-discovery',revision:d.revision,data:{mode:'tailor',opportunityId:otherRow.id}},a)).json();
  d=await(await post({action:'start-discovery',revision:d.revision},a)).json();
- await post({action:'save-job',id:otherRow.id,revision:otherRow.revision,data:{...otherRow.data,rationale:'Candidate edit'}},b);
+ await post({action:'save-job',id:otherRow.id,revision:otherRow.revision,data:{...otherRow.data,rationale:'Candidate edit'}},a);
  assert.equal((await complete(draft)).status,409);assert.equal((await repo.get(otherRow.id)).data.rationale,'Candidate edit');assert.equal((await repo.get(otherRow.id)).data.draft,null);
  response=await post({action:'fail-discovery',revision:d.revision,runId:d.data.runId,data:{note:'Opportunity changed'}},a);assert.equal(response.status,200);
 });
@@ -162,7 +162,7 @@ test('private original template and formatted exports retain source styles and r
  const draft={resume:'Fictional tailored text',resumeVariantId:'cv1',cover:'Cover',email:'Email',subject:'Application',recipient:'',evidenceIds:[]};
  const row=await s.apply({action:'save-job',revision:0,data:{...job,draft}}),draftHash=await signature(draft);
  const command={action:'save-formatted-resume',id:row.id,revision:row.revision,data:{draftHash,templateHash:t.templateHash,docx:out,pdf}};
- await assert.rejects(s.apply(command,{worker:false}),/Only the private worker/);
+ await assert.rejects(s.apply(command,{worker:false}),/Only the authorized worker/);
  await assert.rejects(s.apply({...command,data:{...command.data,docx:word('Tailored','changed styles')}}),/Original styling/);
  const saved=await s.apply(command);assert.ok(saved.docxHash&&saved.pdfHash);assert.equal('pdf' in saved,false);
  assert.equal((await s.apply({action:'get-formatted-resume',id:row.id,revision:0})).data.pdf,pdf);
@@ -185,7 +185,7 @@ test('mobile HTTP downloads deliver exact verified bytes, enforce authentication
  assert.equal((await get(path+'/resume.pdf',a)).status,409,'pending returns a clear response rather than a fake PDF');
  const pendingZip=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',a)).arrayBuffer()));assert.ok(pendingZip['resume-draft.txt']);assert.ok(!pendingZip['resume.pdf']);
  await service.apply({action:'save-formatted-resume',id:row.id,revision:row.revision,data:{draftHash:await signature(d),templateHash:template.templateHash,docx:encode(formatted),pdf:encode(pdf)}});
- for(const actor of [a,b]){
+ for(const actor of [a]){
   for(const [name,type,expected] of [['resume.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',formatted],['resume.pdf','application/pdf',pdf],['resume-preview.pdf','application/pdf',pdf]]){
    const response=await get(path+'/'+name,actor);assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),type);assert.equal(response.headers.get('cache-control'),'private, no-store');assert.equal(response.headers.get('vary'),'Cookie');
    assert.match(response.headers.get('content-disposition'),name==='resume-preview.pdf'?/^inline; filename="[^"]+\.pdf"$/:/^attachment; filename="[^"]+\.(?:docx|pdf)"$/);assert.equal(Number(response.headers.get('content-length')),expected.length);
@@ -203,7 +203,7 @@ test('mobile HTTP downloads deliver exact verified bytes, enforce authentication
   const files=unzipSync(new Uint8Array(await(await get(path+'/application-pack.zip',actor)).arrayBuffer()));assert.deepEqual(files['resume.docx'],formatted);assert.deepEqual(files['resume.pdf'],pdf);assert.notEqual(files['cover-letter.docx'],undefined);assert.ok(!files['resume-draft.txt']);
  }
  for(const pathToFile of [path+'/resume.docx',path+'/resume.pdf',path+'/application-pack.zip',path+'/email.txt','/templates/cv-1/original.docx']){
-  assert.equal((await get(pathToFile,{...anonymous,repository:repo})).status,401);assert.equal((await get(pathToFile,{...other,repository:repo})).status,403);
+  assert.equal((await get(pathToFile,b)).status,404);assert.equal((await get(pathToFile,{...anonymous,repository:repo})).status,401);assert.equal((await get(pathToFile,{...other,repository:repo})).status,403);
   assert.equal((await get(pathToFile+'?token=guess',a)).status,404);
   assert.equal((await gateway(new Request(origin+base+pathToFile,{method:'POST'}),a)).status,405)
  }
@@ -212,4 +212,103 @@ test('mobile HTTP downloads deliver exact verified bytes, enforce authentication
  await service.apply({action:'save-job',id:row.id,revision:row.revision,data:{...row.data,draft:{...d,resume:'Changed'}}});
  assert.equal((await get(path+'/resume.pdf',a)).status,409);
  await service.apply({action:'delete-job',id:row.id,revision:row.revision+1});assert.equal((await get(path+'/resume.docx',a)).status,404);
+});
+
+
+test('independent confirmed accounts: SQL and memory enforce tenant isolation including assets, dedup and requests',async()=>{
+ const {DatabaseSync}=await import('node:sqlite'),{readFileSync}=await import('node:fs'),{encode}=await import('./resume-assets.mjs');
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ // Legacy data remains accessible only to the owner even after additive schema setup.
+ for(const repo of [new MemoryCareerRepository(),new SqlCareerRepository(async(sql,params)=>db.prepare(sql).all(...params))]){
+  const allow='candidate@example.test, alternate@example.test',a={...candidate,collaboratorEmail:allow,repository:repo},b={...a,identityUser:{...a.identityUser,id:'identity-other',email:'alternate@example.test'}},o={...auth,collaboratorEmail:allow,repository:repo};
+  const resume=(text)=>({summary:text,roles:['Delivery'],locations:['UAE'],onboarded:true,resumes:[{id:'cv-1',name:text,text}]});
+  for(const [actor,name] of [[o,'Owner legacy'],[a,'Candidate Alpha'],[b,'Candidate Beta']]){
+   assert.equal((await get('/api',actor)).status,200);
+   assert.equal((await post({action:'save-profile',revision:0,data:resume(name)},actor)).status,200);
+  }
+  const sampleDocx=label=>zip({'[Content_Types].xml':'<Types/>','word/styles.xml':'<styles/>','word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+label+'</w:t></w:r></w:p></w:body></w:document>'});
+  for(const [actor,name] of [[o,'Owner template'],[a,'Alpha template'],[b,'Beta template']]){
+   const r=await post({action:'save-template',id:'cv-1',revision:0,data:{name:name+'.docx',docx:encode(sampleDocx(name))}},actor);assert.equal(r.status,200,await r.clone().text());
+  }
+  const j1=await(await post({action:'save-job',revision:0,data:{...job,externalId:'same-job',title:'Alpha job'}},a)).json();
+  const j2=await(await post({action:'save-job',revision:0,data:{...job,externalId:'same-job',title:'Beta job'}},b)).json();
+  assert.notEqual(j1.id,j2.id);assert.equal((await post({action:'save-job',revision:0,data:{...job,externalId:'same-job'}},a)).status,409);
+  assert.equal((await post({action:'save-job',id:j1.id,revision:1,data:job},b)).status,404);
+  assert.equal((await post({action:'delete-job',id:j1.id,revision:1},b)).status,404);
+  assert.equal((await get('/documents/'+j1.id+'/resume-draft.txt',b)).status,404);
+  assert.equal((await get('/api?workspace=identity:identity-candidate',b)).status,404);
+  const template=await get('/templates/cv-1/original.docx',b);assert.deepEqual(new Uint8Array(await template.arrayBuffer()),sampleDocx('Beta template'));
+  const q=await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:j1.id}},a);assert.equal(q.status,200);
+  assert.equal((await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:j1.id}},b)).status,404);
+  for(const [actor,name,j] of [[o,'Owner legacy',null],[a,'Candidate Alpha',j1],[b,'Candidate Beta',j2]]){
+   const data=await(await get('/api',actor)).json();assert.equal(data.profile.data.summary,name);assert.deepEqual(data.records.map(r=>r.id),j?[j.id]:[]);assert.equal(data.discovery.data.state,actor===a?'queued':'idle');assert.equal(data.assets.length,1);
+  }
+  // Renamed, allowlisted email preserves the same account; recreated provider
+  // subject reusing an email cannot inherit the old user's records.
+  const renamed={...a,collaboratorEmail:'renamed@example.test',identityUser:{...a.identityUser,email:'renamed@example.test'}};
+  assert.equal((await(await get('/api',renamed)).json()).profile.data.summary,'Candidate Alpha');
+  const recreated={...a,identityUser:{...a.identityUser,id:'new-subject'}};
+  assert.equal((await(await get('/api',recreated)).json()).profile.revision,0);
+  assert.equal((await get('/api',{...a,collaboratorEmail:'alternate@example.test'})).status,403);
+ }
+ db.close();
+});
+
+
+test('explicit owner-operated worker selects only authorized task and cannot edit candidate records',async()=>{
+ const {DatabaseSync}=await import('node:sqlite'),{readFileSync}=await import('node:fs');
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ for(const repository of [new MemoryCareerRepository(),new SqlCareerRepository(async(sql,params)=>db.prepare(sql).all(...params))]){
+  const emails='candidate@example.test,alternate@example.test',o={...auth,repository,collaboratorEmail:emails,multiWorker:true},a={...candidate,repository,collaboratorEmail:emails,multiWorker:true},b={...a,identityUser:{...a.identityUser,id:'identity-beta',email:'alternate@example.test'}};
+  const route=(path,actor,c)=>gateway(new Request(origin+base+path,c?{method:'POST',headers:{'Content-Type':'application/json',origin},body:JSON.stringify(c)}:{}),actor);
+  const scope='?worker='+encodeURIComponent('identity:identity-candidate'),scopeB='?worker='+encodeURIComponent('identity:identity-beta');
+  const p=name=>({name,summary:name+' delivery experience',roles:['Delivery'],locations:['UAE'],onboarded:true,dailyDiscovery:false});
+  for(const [actor,name] of [[a,'Alpha'],[b,'Beta']])assert.equal((await post({action:'save-profile',revision:0,data:p(name)},actor)).status,200);
+  const row=await(await post({action:'save-job',revision:0,data:job},a)).json();
+  assert.equal((await get('/api'+scope,o)).status,403);
+  assert.equal((await get('/worker-workspaces',a)).status,403);
+  assert.equal((await get('/api'+scope,a)).status,403);
+  assert.equal((await get('/api'+scope,b)).status,403);
+  assert.equal((await get('/api'+scope,{...o,multiWorker:false})).status,403);
+  assert.equal((await get('/api'+scope,{...anonymous,repository})).status,401);
+  assert.equal((await post({action:'request-discovery',revision:0,data:{mode:'tailor',opportunityId:row.id}},a)).status,200);
+  const index=(await(await get('/worker-workspaces',o)).json()).workspaces;
+  assert.equal(index.length,1);assert.equal(index[0].workspace,'identity:identity-candidate');assert.doesNotMatch(JSON.stringify(index),/Alpha delivery experience|Beta/);
+  const owner=(await(await get('/api',o)).json());assert.equal(owner.profile.revision,0);assert.deepEqual(owner.records,[]);
+  const scoped=(await(await get('/api'+scope,o)).json());assert.equal(scoped.profile.data.name,'Alpha');assert.equal(scoped.records[0].id,row.id);assert.equal(scoped.discovery.data.state,'queued');
+  assert.equal((await get('/api'+scopeB,o)).status,403);
+  assert.equal((await route('/api'+scope,o,{action:'save-profile',revision:scoped.profile.revision,data:p('Unauthorized edit')})).status,403);
+  assert.equal((await route('/api'+scope,o,{action:'delete-job',id:row.id,revision:row.revision})).status,403);
+  assert.equal((await route('/api'+scope,b,{action:'start-discovery',revision:scoped.discovery.revision})).status,403);
+  let d=await(await route('/api'+scope,o,{action:'start-discovery',revision:scoped.discovery.revision})).json();assert.equal(d.data.state,'running');
+  const draft={resume:'Alpha source grounded CV',cover:'Alpha letter',email:'Alpha email',subject:'Application for synthetic delivery lead',recipient:'',resumeVariantId:'',evidenceIds:[]};
+  d=await(await route('/api'+scope,o,{action:'complete-discovery',revision:d.revision,runId:d.data.runId,data:{draft}})).json();assert.equal(d.data.state,'completed');
+  assert.equal((await(await get('/api',a)).json()).records[0].data.draft.resume,draft.resume);
+  assert.equal((await(await get('/api',b)).json()).records.length,0);
+  assert.equal((await get('/documents/'+row.id+'/resume-draft.txt',b)).status,404);
+  assert.equal((await get('/documents/'+row.id+'/resume-draft.txt'+scope,b)).status,403);
+  assert.equal(await(await get('/documents/'+row.id+'/resume-draft.txt'+scope,o)).text(),draft.resume);
+  assert.equal((await get('/api'+scope,{...o,collaboratorEmail:'alternate@example.test'})).status,404);
+  assert.equal((await get('/api'+scope+'&worker=identity:identity-beta',o)).status,404);
+  assert.match(await(await get(scope,o)).text(),/data-worker-target="true"/);
+  const newId={...a,identityUser:{...a.identityUser,id:'replacement-subject'}};
+  assert.equal((await(await get('/api',newId)).json()).profile.revision,0);
+  assert.equal((await get('/api'+scope,o)).status,404,'prior account cannot be selected for worker after email re-enrollment');
+ }
+ db.close()
+});
+
+
+test('additive D1 migration is repeatable and does not copy or change owner trial',async()=>{
+ const {DatabaseSync}=await import('node:sqlite'),{readFileSync}=await import('node:fs'),db=new DatabaseSync(':memory:');
+ const schema=readFileSync(new URL('./schema.sql',import.meta.url),'utf8'),migration=readFileSync(new URL('./migrate-user-isolation.sql',import.meta.url),'utf8');
+ db.exec(schema.split('-- Additive, backward-compatible isolation.')[0]);
+ const repo=new SqlCareerRepository(async(sql,params)=>db.prepare(sql).all(...params));
+ await repo.save({id:'profile',kind:'profile',updatedAt:'2026-12-31T00:00:00Z',data:{summary:'Private synthetic legacy'}},0);
+ const before=await repo.get('profile');db.exec(migration);db.exec(migration);
+ assert.deepEqual(await repo.get('profile'),before);
+ assert.equal(db.prepare('SELECT count(*) AS count FROM career_user_records').get().count,0);
+ const fresh=repo.scope('identity:new-user');await fresh.register('new@example.test');assert.equal(await fresh.get('profile'),null);
+ await fresh.save({id:'profile',kind:'profile',updatedAt:'2027-01-01T00:00:00Z',data:{summary:'Independent synthetic user'}},0);
+ db.exec(migration);assert.deepEqual(await repo.get('profile'),before);assert.equal((await fresh.get('profile')).data.summary,'Independent synthetic user');db.close()
 });

@@ -1,9 +1,9 @@
 // Official SDK UI against a synthetic Identity provider, with all HTTP intercepted.
 const assert=require('node:assert/strict'),path=require('node:path'),playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=process.env.CAREER_BROWSER||'chromium';
 const origin='https://www.vagoel.com',base='/tools/career-desk',provider='/.netlify/identity',ownerEmail='owner@example.test',collaboratorEmail='candidate@example.test',password='Synthetic-password-123';
-const fixtureUser=email=>({id:'synthetic-'+email,email,confirmed_at:new Date().toISOString(),created_at:new Date().toISOString(),updated_at:new Date().toISOString(),app_metadata:{provider:'email'},user_metadata:{},role:'authenticated',aud:'authenticated'});
+const fixtureUser=email=>({id:'synthetic-'+email.replace(/[^a-zA-Z0-9_-]/g,'-'),email,confirmed_at:new Date().toISOString(),created_at:new Date().toISOString(),updated_at:new Date().toISOString(),app_metadata:{provider:'email'},user_metadata:{},role:'authenticated',aud:'authenticated'});
 const expiry=Math.floor(Date.now()/1000)+3600;
-const tokenFor=email=>{const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');return enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:'synthetic-'+email,email,exp:expiry})+'.fixture-signature'};
+const tokenFor=email=>{const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');return enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:'synthetic-'+email.replace(/[^a-zA-Z0-9_-]/g,'-'),email,exp:expiry})+'.fixture-signature'};
 const users=[collaboratorEmail,'stranger@example.test'],tokens=new Map(users.map(email=>[tokenFor(email),fixtureUser(email)]));
 const issued=email=>({access_token:tokenFor(email),refresh_token:'fixture-refresh',expires_in:3600,token_type:'bearer'});
 (async()=>{

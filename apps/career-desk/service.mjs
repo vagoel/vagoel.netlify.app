@@ -9,6 +9,7 @@ export class CareerService{
  async all(){const rows=[];let cursor='';for(;;){const group=await this.repository.list(cursor,51);rows.push(...group.slice(0,50));if(group.length<51)break;cursor=group[49].id}return rows}
  async saveState(s,data,now){return this.repository.save({id:'discovery',kind:'profile',canonical:null,updatedAt:now,data},s.revision)}
  async apply(c,{worker=true}={}){if(!c||typeof c!=='object'||!Number.isInteger(c.revision)||c.revision<0)throw new DeskError('Invalid command');
+ if(!worker&&['start-discovery','complete-discovery','fail-discovery','save-formatted-resume'].includes(c.action))throw new DeskError('Only the authorized worker may perform this operation',403);
  const now=new Date().toISOString();
  if(['get-template','save-template','remove-template'].includes(c.action)){
   const p=profile((await this.repository.get('profile'))?.data??emptyProfile),variant=p.resumes.find(r=>r.id===c.id);
@@ -37,7 +38,7 @@ export class CareerService{
  }
  if(c.action==='save-profile'){const before=await this.repository.get('profile'),next=profile(c.data),saved=await this.repository.save({id:'profile',kind:'profile',canonical:null,updatedAt:now,data:next},c.revision);for(const old of before?.data?.resumes||[])if(!next.resumes.some(x=>x.id===old.id)){const a=await this.repository.get(templateId(old.id));if(a)await this.repository.delete(a.id,a.revision)}return saved}
  if(c.action==='save-job'){const existing=c.id?await this.repository.get(c.id):null;if(c.id&&(!validId(c.id)||existing?.kind!=='opportunity'))throw new DeskError('Opportunity not found',404);const p=profile((await this.repository.get('profile'))?.data??emptyProfile),j=opportunity(c.data,p);return this.repository.save({id:c.id||crypto.randomUUID(),kind:'opportunity',canonical:dedupKey(j),externalKey:externalKey(j),updatedAt:now,data:j},c.revision)}
- if(c.action==='delete-job'){if(!validId(c.id))throw new DeskError('Invalid opportunity');await this.repository.delete(c.id,c.revision);const a=await this.repository.get(packId(c.id));if(a)await this.repository.delete(a.id,a.revision);return {deleted:c.id}}
+ if(c.action==='delete-job'){if(!validId(c.id))throw new DeskError('Invalid opportunity');const row=await this.repository.get(c.id);if(row?.kind!=='opportunity')throw new DeskError('Opportunity not found',404);await this.repository.delete(c.id,c.revision);const a=await this.repository.get(packId(c.id));if(a)await this.repository.delete(a.id,a.revision);return {deleted:c.id}}
  if(['request-discovery','start-discovery','complete-discovery','fail-discovery'].includes(c.action)){
   const stored=await this.repository.get('profile'),p=profile(stored?.data??emptyProfile),s=await this.repository.get('discovery')??stateRecord(),old=s.data;
   if(c.revision!==s.revision)throw new DeskError('Search status changed. Refresh and retry.',409);

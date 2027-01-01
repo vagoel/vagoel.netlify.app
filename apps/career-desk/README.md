@@ -1,22 +1,22 @@
 # Career Desk V1
 
-Private shared candidate workspace at `/tools/career-desk`. No personal
+Private account-isolated candidate workspaces at `/tools/career-desk`. No personal
 information belongs in this repository, deploy previews, test fixtures, browser
 storage, telemetry or build-time configuration. All fixture names and jobs are
 fictional. No Gmail, Apollo, paid AI API, applicant portal login, or auto-send.
 
 ## Architecture and activation
 
-- Netlify Edge route and API verify both exact allowed email identities
-  independently, fail closed when either identity is missing, and use
+- Netlify Edge route and API verify the exact approved email identities
+  independently, fail closed when configuration or identity is missing, and use
   no-store/strict CSP/CSRF checks. Never add the candidate to the site-wide
-  owner allowlist or Netlify team. The owner uses team login. The collaborator uses Netlify Identity, enforced invite-only with email confirmation; server-side getUser() must return a confirmed account and its exact email. An absent provider confirmation fails closed, including a JWT-only fallback. A candidate sees only Career Desk and public tools.
+  owner allowlist or Netlify team. The owner uses team login. The collaborator uses Netlify Identity, enforced invite-only with email confirmation; server-side getUser() must return a confirmed account and its exact email from the private comma-separated allowlist. An absent provider confirmation fails closed, including a JWT-only fallback. A candidate sees only Career Desk and public tools.
 - Production variables (configured **only after owner and candidate approval**):
   `CAREER_COLLABORATOR_EMAIL`, `CAREER_D1_ACCOUNT_ID`,
   `CAREER_D1_DATABASE_ID`, `CAREER_D1_TOKEN`. Existing
-  `DLD_OWNER_EMAIL` remains unchanged. Enable Netlify Identity in the project, select invite-only registration, preserve email confirmation, and invite the separately approved collaborator address only after production sign-in callback deployment. Do not enable public signup or add a Netlify team member. Create a dedicated free-tier database,
-  apply `schema.sql`, keep secrets server-side; do not put them in git.
-- Repository interface is portable JSON records with revision-based CAS.
+  `DLD_OWNER_EMAIL` remains unchanged. Enable Netlify Identity in the project, select invite-only registration, preserve email confirmation, and invite each separately approved email address only after its exact address is on the allowlist. The existing trial remains in the owner account. The owner-only Discovery operations menu lists confirmed, allowed identities with authorized tasks; operator selection is explicit and normal account operations cannot target another account. Only worker start, complete, blocker and formatted-file publication are permitted in the operator scope. A candidate may disable daily discovery; explicit requests remain eligible for processing. Remove revoked users from the allowlist as well as Identity. Do not enable public signup or add a Netlify team member. Create a dedicated free-tier database,
+  apply `schema.sql` (existing deployments apply the additive `migrate-user-isolation.sql` separately before deploying this release), keep secrets server-side; do not put them in git.
+- Repository interface is portable JSON records with revision-based CAS. The portfolio owner retains the legacy trial, and each confirmed invited account is scoped by its immutable provider subject. The database has a separate tenant-scoped table with compound keys for IDs, job canonical URLs and employer IDs; reads, updates, deletes, assets, discovery and exports all bind the subject server-side. No migration copies the owner’s private data into an invited account. Invitees start empty, and reusing a deleted account’s email does not grant its old data.
   D1 is one adapter; in-memory and SQLite contracts support testing and
   migration. Resume variants are stored as candidate-approved text, not raw
   uploaded documents. Optional portable JSON export of the workspace is private. Import a candidate profile as {schema:1,type:'career-desk-profile',profile:{...}} or from a workspace export. Profile replacement requires explicit confirmation; imported claims reset to unverified for candidate review.
