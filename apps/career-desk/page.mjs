@@ -93,6 +93,10 @@ dialog:focus,dialog:focus-visible{outline:none}
  .status-control{flex-wrap:wrap;gap:0}
  .status-control>span{display:none}
  .drawer #reader-body{padding-top:10px}
+ /* The mobile trigger sits on the left; anchor the upward menu to the full footer. */
+ #reader .dialog-footer{position:relative;bottom:auto}
+ #draft-options{position:static}
+ #draft-options .action-popover{left:15px;right:auto;width:min(280px,calc(100% - 30px));max-height:50dvh;overflow-y:auto;overscroll-behavior:contain}
  .file-actions .compact-file{flex:0 1 auto;padding-inline:9px}
 }
 @media(forced-colors:active){.status-control select:focus-visible{background:Highlight!important;color:HighlightText!important}}
