@@ -94,8 +94,8 @@ to Git or transmitted to employers automatically.
 The authenticated `/tools/career-desk/documents/<opportunity-id>/<filename>`
 links return the actual stored bytes with exact MIME type, safe filename,
 private/no-store caching, HEAD and single byte-range support. No Blob URL or
-asynchronous browser download is needed. PDF preview uses a separate inline
-route. Stale or pending resumes fail closed: Word and PDF controls remain
+asynchronous browser download is needed. Resume and cover-letter Preview open the original authenticated inline PDF
+in a new browser tab, including from Compare; no nested app viewer. Stale or pending resumes fail closed: Word and PDF controls remain
 visible but disabled, never return a placeholder PDF. The application ZIP,
 cover-letter DOCX, email text, and original template also have direct private
 routes. Email subject/body can be copied individually or opened in the

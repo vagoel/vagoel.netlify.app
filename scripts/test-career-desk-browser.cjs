@@ -89,6 +89,22 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   const coverSource=await download($('cover-format-source')),coverSourceBytes=fs.readFileSync(await coverSource.path()),coverHash=require('node:crypto').createHash('sha256').update(coverSourceBytes).digest('hex');
   await $('cover-format-hash').fill(coverHash);await $('cover-format-pdf').setInputFiles({name:'cover.pdf',mimeType:'application/pdf',buffer:formattedPDF});await $('cover-format-publish').click();await txt('Cover letter Word and PDF published privately.').waitFor();
   await btn('Close discovery operations').click();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await btn('Technical Delivery Lead').click();await link('Download Word').waitFor();
+  // Native preview opens the exact authenticated inline PDF, never an app modal.
+  const checkDirectPreview=async(target,preview,kind)=>{
+   assert.equal(await preview.getAttribute('target'),'_blank');assert.match(await preview.getAttribute('rel'),/noopener/);
+   const suffix=kind==='resume'?'/resume-preview.pdf':'/cover-preview.pdf';
+   assert.ok((await preview.getAttribute('href')).endsWith(suffix));const prior=requests.length,before=target.url();
+   await preview.click();for(let i=0;i<30&&!requests.slice(prior).some(r=>r.status===200&&r.path.endsWith(suffix));i++)await new Promise(r=>setTimeout(r,150));
+   assert.ok(requests.slice(prior).some(r=>r.status===200&&r.path.endsWith(suffix)&&r.type==='application/pdf'));
+   assert.equal(target.url(),before);assert.equal(await target.locator('#pdf-preview').count(),0);assert.equal(await target.locator('#mobile-share-dialog').isVisible(),false);
+   for(const other of target.context().pages())if(other!==target)await other.close();
+  };
+  const shareMobile=async(target,control,suffix,expected)=>{
+   const before=await target.evaluate(()=>window.shares.length);await control.click();
+   await target.waitForFunction(n=>window.shares.length>n||document.querySelector('#mobile-share-dialog').open&&!document.querySelector('#mobile-share-go').disabled,before);
+   if(await target.locator('#mobile-share-dialog').isVisible()&&await target.locator('#mobile-share-go').isEnabled())await target.locator('#mobile-share-go').click();
+   await target.waitForFunction(n=>window.shares.length>n,before);await target.locator('#mobile-share-dialog').waitFor({state:'hidden'});const payload=await target.evaluate(()=>window.shares.at(-1));assert.ok(payload.name.endsWith(suffix));assert.equal(payload.url,null);assert.equal(payload.active,true);if(expected)assert.deepEqual(Buffer.from(payload.bytes),expected);return payload
+  };
   // Compare exact Word payloads, not the draft text. Keep profile, draft and artifacts unchanged.
   const beforeCompare=await repo.get('profile'),beforeAssets=await repo.assets();
   const compareTrigger=btn('Compare resume');
@@ -102,8 +118,16 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   assert.match(await comparison.innerText(),/Synthetic replacement source/);assert.match(await comparison.innerText(),/Synthetic formatted source/);assert.doesNotMatch(await comparison.innerText(),/Synthetic automatically tailored CV/);
   assert.equal(await comparison.locator('.diff-removed mark').first().innerText(),'replacement');assert.equal(await comparison.locator('.diff-added mark').first().innerText(),'formatted');
   assert.equal(await comparison.locator('.diff-hunk').count(),2);assert.equal(await comparison.locator('details[open]').count(),0);
-  await btn('Next change').click();assert.equal(await comparison.locator('.diff-counter').innerText(),'2 of 2');assert.equal(await btn('Next change').isEnabled(),false);
-  await btn('Previous change').click();assert.equal(await comparison.locator('.diff-counter').innerText(),'1 of 2');
+  const assertSimpleComparison=async panel=>{
+   assert.equal(await panel.getByRole('button',{name:'Previous change'}).count(),0);assert.equal(await panel.getByRole('button',{name:'Next change'}).count(),0);
+   assert.equal(await panel.locator('.diff-nav-group,.diff-counter,.diff-nav').count(),0);
+   assert.deepEqual(await panel.locator('.diff-hunk').allTextContents(),['Change 1 of 2','Change 2 of 2']);
+   assert.match(await panel.locator('.diff-stats').innerText(),/2 changes/);
+   assert.match(await panel.locator('.diff-group:has(.diff-hunk)').last().innerText(),/Delivered analytics reporting/);
+   assert.equal(await panel.locator('.diff-group[tabindex]').count(),0);
+  };
+  await assertSimpleComparison(comparison);
+  await checkDirectPreview(page,$('resume-compare').getByRole('link',{name:'Preview PDF',exact:true}),'resume');assert.equal(await $('resume-compare').isVisible(),true);
   await page.getByRole('checkbox',{name:'Show changes only'}).uncheck();assert.equal(await comparison.locator('details[open]').count(),3);
   await page.getByRole('checkbox',{name:'Show changes only'}).check();assert.equal(await comparison.locator('details[open]').count(),0);
 
@@ -112,6 +136,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   await snap('desktop-compare');
   await page.setViewportSize({width:390,height:844});await $('inline-resume-compare').getByText('Verified Word files · Original to tailored · Text only',{exact:true}).waitFor();
   assert.equal(await $('resume-compare').isVisible(),false);assert.equal(await $('inline-resume-compare').locator('.diff-group:has(.diff-hunk) .diff-row').first().evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),1);
+  await assertSimpleComparison($('inline-resume-compare'));
   assert.ok(await page.evaluate(()=>document.querySelector('#reader-body').scrollWidth<=document.querySelector('#reader-body').clientWidth+1));await snap('mobile-compare');
   await page.setViewportSize({width:320,height:720});assert.ok(await page.evaluate(()=>document.querySelector('#reader-body').scrollWidth<=document.querySelector('#reader-body').clientWidth+1));
   await btn('Hide resume comparison').click();assert.equal(await $('inline-resume-compare').isVisible(),false);assert.equal(await compareTrigger.getAttribute('aria-expanded'),'false');
@@ -129,30 +154,19 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
   assert.equal(await page.getByLabel('Email subject',{exact:true}).inputValue(),'Application');assert.equal(await page.getByLabel('Email body',{exact:true}).inputValue(),'Synthetic email draft');
   await btn('Copy subject').click();await btn('Copy body').click();assert.match(await $('reader-status').innerText(),/copied|selected/);
   const letter=await download(link('Download cover letter Word'));assert.match(letter.suggestedFilename(),/-cover-letter\.docx$/);assert.deepEqual(fs.readFileSync(await letter.path()),coverSourceBytes);await btn('Copy cover letter').click();await page.waitForFunction(()=>/Cover letter (copied|selected)/.test(document.querySelector('#reader-status').textContent));const coverPDF=await download(link('Download cover letter PDF'));assert.deepEqual(fs.readFileSync(await coverPDF.path()),formattedPDF);assert.match(await link('Preview cover letter PDF').getAttribute('href'),/cover-preview\.pdf$/);await link('Download cover letter PDF').scrollIntoViewIfNeeded();await snap('cover-letter-mobile');
-  // Verify direct Share and in-app preview for both files, with no URL leakage.
-  const shareChecks=async(target,kind,name)=>{
-   const share=target.getByRole('button',{name:'Share '+kind+' PDF',exact:true}),preview=target.getByRole('link',{name:kind==='resume'?'Preview PDF':'Preview cover letter PDF',exact:true}),viewer=target.locator('#pdf-preview');
-   await preview.click();await viewer.getByRole('button',{name:'Share PDF from preview'}).waitFor();await viewer.locator('canvas').nth(1).waitFor();assert.equal(await viewer.locator('canvas').count(),2);assert.equal(await viewer.locator('figcaption').last().innerText(),'Page 2 of 2');
-   if(process.env.CAREER_SCREENSHOTS==='1')await target.screenshot({path:'.scratch/native-share-'+engine+'-'+kind.replace(/ /g,'-')+'-'+(await target.viewportSize()).width+'.png',caret:'initial'});
-   assert.ok(await viewer.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.querySelector('#pdf-preview-pages').scrollWidth<=e.querySelector('#pdf-preview-pages').clientWidth+1));
-   await viewer.getByRole('button',{name:'Share PDF from preview'}).click();await target.waitForFunction(n=>window.shares.some(s=>s.name.endsWith(n)),name);
-   const payload=await target.evaluate(()=>window.shares.at(-1));assert.ok(payload.name.endsWith(name));assert.equal(payload.type,'application/pdf');assert.equal(payload.url,null);assert.equal(payload.active,true);assert.deepEqual(Buffer.from(payload.bytes),formattedPDF);
-   await viewer.getByRole('button',{name:'Close PDF preview'}).click();await viewer.waitFor({state:'hidden'});await share.click();await target.waitForFunction(n=>window.shares.filter(s=>s.name.endsWith(n)).length>=2,name);assert.equal(await viewer.isVisible(),false);
-  };
-  await shareChecks(page,'resume','-resume.pdf');await shareChecks(page,'cover letter','-cover-letter.pdf');
-  const viewer=$('pdf-preview');await page.evaluate(()=>window.shareMode='unsupported');await btn('Share resume PDF').click();await viewer.getByText('File sharing is unavailable in this browser. Download or open the PDF.').waitFor();assert.equal(await viewer.getByRole('button',{name:'Share PDF from preview'}).isEnabled(),false);const fallback=await download(viewer.getByRole('link',{name:'Download preview PDF'}));assert.deepEqual(fs.readFileSync(await fallback.path()),formattedPDF);await viewer.getByRole('button',{name:'Close PDF preview'}).click();
-  await page.evaluate(()=>window.shareMode='cancel');await btn('Share resume PDF').click();assert.equal(await viewer.isVisible(),false);await page.evaluate(()=>window.shareMode='ok');
+  // Desktop: both original PDFs open directly, and actual-file sharing remains separate.
+  for(const [kind,suffix] of [['resume','-resume.pdf'],['cover letter','-cover-letter.pdf']]){
+   const preview=$('reader').getByRole('link',{name:kind==='resume'?'Preview PDF':'Preview cover letter PDF',exact:true});
+   await checkDirectPreview(page,preview,kind);assert.equal(await $('reader').isVisible(),true);
+   await shareMobile(page,$('reader').getByRole('button',{name:'Share '+kind+' PDF',exact:true}),suffix,formattedPDF);
+  }
+  await page.evaluate(()=>window.shareMode='unsupported');await btn('Share resume PDF').click();const fallbackDialog=$('mobile-share-dialog');await fallbackDialog.getByText('File sharing is unavailable in this browser. Save a copy instead.').waitFor();const fallback=await download(fallbackDialog.getByRole('button',{name:'Save file'}));assert.deepEqual(fs.readFileSync(await fallback.path()),formattedPDF);await fallbackDialog.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.shareMode='cancel');await btn('Share resume PDF').click();assert.equal(await fallbackDialog.isVisible(),false);await page.evaluate(()=>window.shareMode='ok');
   // Share never updates or publishes application data.
   assert.deepEqual(await repo.get('profile'),beforeCompare);assert.deepEqual(await repo.assets(),beforeAssets);
   const email=await download(link('Download email text'));assert.match(fs.readFileSync(await email.path(),'utf8'),/Subject: Application\r\n\r\nSynthetic email draft/);
   const pack=await download(link('Download application pack'));const {unzipSync}=await import('fflate');const contents=unzipSync(fs.readFileSync(await pack.path()));assert.deepEqual(Buffer.from(contents['resume.docx']),formattedWord);assert.deepEqual(Buffer.from(contents['resume.pdf']),formattedPDF);assert.deepEqual(Buffer.from(contents['cover-letter.docx']),coverSourceBytes);assert.deepEqual(Buffer.from(contents['cover-letter.pdf']),formattedPDF);
   await snap('mobile-verified-downloads');
-  const shareMobile=async(target,control,suffix,expected)=>{
-   const before=await target.evaluate(()=>window.shares.length);await control.click();
-   await target.waitForFunction(n=>window.shares.length>n||document.querySelector('#mobile-share-dialog').open&&!document.querySelector('#mobile-share-go').disabled,before);
-   if(await target.locator('#mobile-share-dialog').isVisible()&&await target.locator('#mobile-share-go').isEnabled())await target.locator('#mobile-share-go').click();
-   await target.waitForFunction(n=>window.shares.length>n,before);await target.locator('#mobile-share-dialog').waitFor({state:'hidden'});const payload=await target.evaluate(()=>window.shares.at(-1));assert.ok(payload.name.endsWith(suffix));assert.equal(payload.url,null);assert.equal(payload.active,true);if(expected)assert.deepEqual(Buffer.from(payload.bytes),expected);return payload
-  };
   const mobileChecks=async(target)=>{
    const reader=target.locator('#reader'),get=name=>reader.getByRole('button',{name,exact:true});
    assert.equal(await reader.locator('a.desktop-download:visible').count(),0);
@@ -160,8 +174,7 @@ const playwright=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'),engine=pr
     const preview=reader.getByRole('link',{name:kind==='resume'?'Preview PDF':'Preview cover letter PDF',exact:true});
     assert.equal(await preview.getAttribute('target'),'_blank');assert.match(await preview.getAttribute('href'),/preview\.pdf$/);
     const share=get('Share '+kind+' PDF');assert.ok(await share.evaluate(e=>e.getBoundingClientRect().height>=44));await shareMobile(target,share,name,formattedPDF);
-    const prior=requests.length;await preview.click();for(let i=0;i<15&&!requests.slice(prior).some(r=>r.path.endsWith(kind==='resume'?'/resume-preview.pdf':'/cover-preview.pdf'));i++)await new Promise(r=>setTimeout(r,150));
-    assert.ok(requests.slice(prior).some(r=>r.status===200&&r.path.endsWith(kind==='resume'?'/resume-preview.pdf':'/cover-preview.pdf')));assert.equal(await target.locator('#pdf-preview').isVisible(),false);for(const other of target.context().pages())if(other!==target)await other.close();
+    await checkDirectPreview(target,preview,kind);
    }
    const emailPayload=await shareMobile(target,reader.getByRole('link',{name:'Share email text',exact:true}),'-email-draft.txt',null);assert.match(Buffer.from(emailPayload.bytes).toString(),/Subject: Application/);
    const zipPayload=await shareMobile(target,reader.getByRole('link',{name:'Share application pack',exact:true}),'-application-pack.zip',null);const zipContents=unzipSync(Buffer.from(zipPayload.bytes));assert.deepEqual(Buffer.from(zipContents['resume.docx']),formattedWord);assert.deepEqual(Buffer.from(zipContents['cover-letter.pdf']),formattedPDF);

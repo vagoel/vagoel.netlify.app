@@ -6,7 +6,7 @@ import {parseSearch,TagSearchIndex,tagKey} from '../../packages/ui/search-facets
 import {emptyProfile,profile,fit,matchCoverage,requirementCredit,opportunity,dedupKeys,statuses,taskBundle,mailto,emptyDiscovery,profileReady,hasProfileInput,suggestRoleTracks,discoveryRank,isActiveOpportunity} from './model.mjs';
 import {readCv,readDocxParagraphs} from './cv.mjs';
 import {buildComparison} from './resume-comparison.mjs';
-import {verifiedPdf,canSharePdf,sharePdf,renderPdf,privateDownload} from './pdf-sharing.mjs';
+import {verifiedPdf,canSharePdf,sharePdf,privateDownload} from './pdf-sharing.mjs';
 import {encode,MAX_TEMPLATE,MAX_PACK,validateWord,signature,hash,templateId,packId} from './resume-assets.mjs';
 import {COVER_TEMPLATE,coverPackId,coverSignature,coverPending,coverStyle,coverStyleName} from './cover-letter.mjs';
 const BASE='/tools/career-desk',$=id=>document.getElementById(id),node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};
@@ -85,10 +85,10 @@ mobileFiles.addEventListener('change',()=>{document.querySelectorAll('[data-file
 
 // Only retain verified PDF bytes while the current Application Studio is open.
 // Prefetch on capable devices so a tap can invoke the native share sheet synchronously.
-const pdfEntries=new Map();let pdfSession=null;
+const pdfEntries=new Map();
 function pdfEntry(r,kind,asset){
- const resume=kind==='resume',downloadName=resume?'resume.pdf':'cover-letter.pdf',previewName=resume?'resume-preview.pdf':'cover-preview.pdf',label=resume?'Resume':'Cover letter';
- const entry={kind,label,job:r.data.title+' · '+r.data.company,download:scopedURL(BASE+'/documents/'+r.id+'/'+downloadName),preview:scopedURL(BASE+'/documents/'+r.id+'/'+previewName),expected:asset.pdfHash,controller:new AbortController(),file:null,promise:null};
+ const resume=kind==='resume',downloadName=resume?'resume.pdf':'cover-letter.pdf',label=resume?'Resume':'Cover letter';
+ const entry={kind,label,download:scopedURL(BASE+'/documents/'+r.id+'/'+downloadName),expected:asset.pdfHash,controller:new AbortController(),file:null,promise:null};
  pdfEntries.set(kind,entry);if(typeof navigator.share==='function'&&typeof navigator.canShare==='function')void loadPdf(entry).catch(()=>{});
  return entry;
 }
@@ -99,37 +99,23 @@ function loadPdf(entry){
 }
 function pdfActions(r,kind,asset){
  const entry=pdfEntry(r,kind,asset),resume=kind==='resume',link=compactAction(jobFile(r,resume?'Preview PDF':'Preview cover letter PDF',resume?'resume-preview.pdf':'cover-preview.pdf','',true),'preview','Preview',resume?'Preview PDF':'Preview cover letter PDF');
- link.dataset.pdfPreview=kind;
  const share=compactAction(button('Share PDF',()=>shareFromStudio(entry,share)),'share','Share',resume?'Share resume PDF':'Share cover letter PDF');
  return [link,share];
 }
-function clearPdfEntries(){if($('pdf-preview').open)$('pdf-preview').close();if(pdfSession)closePdfPreview();for(const entry of pdfEntries.values())entry.controller.abort();pdfEntries.clear()}
-function closePdfPreview(){const current=pdfSession;pdfSession=null;if(current){current.abort.abort();current.trigger?.isConnected&&current.trigger.focus({preventScroll:true})}$('pdf-preview-pages').replaceChildren();$('pdf-preview-share').disabled=true;$('pdf-preview-download').removeAttribute('href');$('pdf-preview-original').removeAttribute('href')}
-$('reader').addEventListener('close',clearPdfEntries);$('pdf-preview').addEventListener('close',()=>{if(!$('pdf-preview').open)closePdfPreview()});
+function clearPdfEntries(){for(const entry of pdfEntries.values())entry.controller.abort();pdfEntries.clear()}
+$('reader').addEventListener('close',clearPdfEntries);
 async function nativeShare(entry,status){
- if(!entry.file||!canSharePdf(entry.file)){status.textContent='File sharing is unavailable in this browser. Use Download or Open PDF.';return false}
+ if(!entry.file||!canSharePdf(entry.file)){status.textContent='File sharing is unavailable in this browser. Use Download or Preview PDF.';return false}
  try{await sharePdf(entry.file);return true}catch(e){if(e?.name==='AbortError')return true;status.textContent='Sharing could not open. Try again or download the PDF.';return false}
 }
 function shareFromStudio(entry,trigger){
- const status=$('reader-status');
- if(entry.file&&canSharePdf(entry.file)){void nativeShare(entry,status).then(ok=>{if(!ok&&pdfEntries.get(entry.kind)===entry&&$('reader').open)(mobileFiles.matches?openMobileShare({title:entry.label+' PDF',load:()=>loadPdf(entry),download:entry.download,trigger}):openPdfPreview(entry,trigger))});return}
- // Fetching can outlive Safari's user activation. Keep a real tap target once ready.
- if(mobileFiles.matches)void openMobileShare({title:entry.label+' PDF',load:()=>loadPdf(entry),download:entry.download,trigger});else void openPdfPreview(entry,trigger);
+ const status=$('reader-status'),fallback=()=>openMobileShare({title:entry.label+' PDF',load:()=>loadPdf(entry),download:entry.download,trigger});
+ if(entry.file&&canSharePdf(entry.file)){void nativeShare(entry,status).then(ok=>{if(!ok&&pdfEntries.get(entry.kind)===entry&&$('reader').open)void fallback()});return}
+ // Fetching can outlive user activation. Preserve the explicit Share/Save fallback.
+ void fallback();
 }
-document.addEventListener('click',e=>{const a=e.target.closest('a[data-pdf-preview]');if(mobileFiles.matches||!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;const entry=pdfEntries.get(a.dataset.pdfPreview);if(entry){e.preventDefault();void openPdfPreview(entry,a)}});
-async function openPdfPreview(entry,trigger){
- if(pdfSession)return;const abort=new AbortController(),session={entry,trigger,abort};pdfSession=session;
- const dialog=$('pdf-preview'),status=$('pdf-preview-status'),pages=$('pdf-preview-pages'),share=$('pdf-preview-share'),download=$('pdf-preview-download'),original=$('pdf-preview-original');
- $('pdf-preview-title').textContent=entry.label+' PDF';$('pdf-preview-job').textContent=entry.job;pages.replaceChildren();status.textContent='Loading verified PDF…';share.disabled=true;download.href=entry.download;original.href=entry.preview;dialog.showModal();$('pdf-preview-title').focus({preventScroll:true});
- try{const file=await loadPdf(entry);if(pdfSession!==session||abort.signal.aborted)return;
-  const supported=canSharePdf(file);share.disabled=!supported;status.textContent=supported?'Share the actual PDF file, or save a copy.':'File sharing is unavailable in this browser. Download or open the PDF.';
-  await renderPdf(file,pages,abort.signal);
- }catch(e){if(pdfSession!==session||abort.signal.aborted)return;pages.replaceChildren(node('p','muted','Preview unavailable. Use Open PDF to inspect the original file.'));if(!entry.file)status.textContent='Could not verify this PDF. Close and reopen the studio to refresh it.'}
-}
-compactAction($('pdf-preview-share'),'share','Share','Share PDF from preview');$('pdf-preview-share').onclick=()=>{if(pdfSession)void nativeShare(pdfSession.entry,$('pdf-preview-status'))};
-compactAction($('pdf-preview-download'),'download','PDF','Download preview PDF');compactAction($('pdf-preview-original'),'preview','Open PDF','Open original PDF in a new tab');
 
-// Mobile share for all user-facing files. No duplicate download in the normal
+// Share fallback for all user-facing files. No duplicate download in the normal
 // toolbar; unsupported MIME/browser or expired activation has an explicit fallback.
 let mobileShareSession=null;
 function saveFile(file){const url=URL.createObjectURL(file),a=node('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
