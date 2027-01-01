@@ -1,17 +1,50 @@
 import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis,preparedDraft} from './model.mjs';
-import {MAX_TEMPLATE,MAX_PACK,decode,validateWord,validatePDF,assertTemplatePreserved,hash,signature,templateId,packId,assetMetadata} from './resume-assets.mjs';
+import {MAX_TEMPLATE,MAX_PACK,encode,decode,validateWord,validatePDF,assertTemplatePreserved,hash,signature,templateId,packId,assetMetadata} from './resume-assets.mjs';
 import {assertQuantifiedDraftFacts,sourceParagraphs} from './resume-facts.mjs';
+import {COVER_TEMPLATE,coverPackId,coverSignature,coverSource,validateCoverTemplate} from './cover-letter.mjs';
 const validId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
 const stateRecord=()=>({id:'discovery',kind:'profile',revision:0,data:{...emptyDiscovery}});
 const active=s=>s.state==='queued'||(s.state==='running'&&Date.now()-Date.parse(s.startedAt)<60*60*1000);
 export class CareerService{
  constructor(repository){this.repository=repository}
- async list(after=''){if(after&&!validId(after))throw new DeskError('Invalid cursor');const p=await this.repository.get('profile'),discovery=await this.repository.get('discovery'),items=await this.repository.list(after,51);return {profile:p?{...p,data:profile(p.data)}:{id:'profile',revision:0,data:profile(emptyProfile)},discovery:discovery??stateRecord(),assets:after?[]:await this.repository.assets(),records:await Promise.all(items.slice(0,50).map(async r=>({...r,draftHash:r.data.draft?await signature(r.data.draft):''}))),next:items.length>50?items[49].id:''}}
+ async list(after=''){if(after&&!validId(after))throw new DeskError('Invalid cursor');const p=await this.repository.get('profile'),discovery=await this.repository.get('discovery'),items=await this.repository.list(after,51);return {profile:p?{...p,data:profile(p.data)}:{id:'profile',revision:0,data:profile(emptyProfile)},discovery:discovery??stateRecord(),assets:after?[]:await this.repository.assets(),records:await Promise.all(items.slice(0,50).map(async r=>({...r,draftHash:r.data.draft?await signature(r.data.draft):'',coverHash:r.data.draft?.cover?await coverSignature(r.data):''}))),next:items.length>50?items[49].id:''}}
  async all(){const rows=[];let cursor='';for(;;){const group=await this.repository.list(cursor,51);rows.push(...group.slice(0,50));if(group.length<51)break;cursor=group[49].id}return rows}
  async saveState(s,data,now){return this.repository.save({id:'discovery',kind:'profile',canonical:null,updatedAt:now,data},s.revision)}
  async apply(c,{worker=true}={}){if(!c||typeof c!=='object'||!Number.isInteger(c.revision)||c.revision<0)throw new DeskError('Invalid command');
- if(!worker&&['start-discovery','complete-discovery','fail-discovery','save-formatted-resume'].includes(c.action))throw new DeskError('Only the authorized worker may perform this operation',403);
+ if(!worker&&['start-discovery','complete-discovery','fail-discovery','save-formatted-resume','save-formatted-cover'].includes(c.action))throw new DeskError('Only the authorized worker may perform this operation',403);
  const now=new Date().toISOString();
+ if(['get-cover-template','save-cover-template','set-cover-template-active'].includes(c.action)){
+  const existing=await this.repository.get(COVER_TEMPLATE);
+  if(c.action==='get-cover-template'){if(!existing)throw new DeskError('No custom cover template attached',404);return existing}
+  if((existing?.revision??0)!==c.revision)throw new DeskError('Cover template changed. Refresh and retry.',409);
+  if(c.action==='set-cover-template-active'){
+   if(!existing||typeof c.data?.active!=='boolean')throw new DeskError('Choose a cover template first');
+   return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{...existing.data,active:c.data.active}},c.revision))
+  }
+  const name=String(c.data?.name||'').trim();if(!name.toLowerCase().endsWith('.docx')||name.length>200)throw new DeskError('Choose a DOCX cover letter template');
+  const bytes=validateCoverTemplate(decode(c.data.docx,MAX_TEMPLATE));
+  return assetMetadata(await this.repository.save({id:COVER_TEMPLATE,kind:'profile',updatedAt:now,data:{name,active:true,templateHash:await hash(bytes),size:bytes.length,docx:c.data.docx}},c.revision))
+ }
+ if(['get-formatted-cover','get-cover-source','request-cover-format','save-formatted-cover'].includes(c.action)){
+  const r=validId(c.id)?await this.repository.get(c.id):null;
+  if(r?.kind!=='opportunity'||!r.data.draft?.cover)throw new DeskError('Cover letter draft not found',404);
+  const id=coverPackId(r.id),existing=await this.repository.get(id),draftHash=await coverSignature(r.data),ready=existing?.data.pdfHash&&existing.data.draftHash===draftHash;
+  if(c.action==='get-formatted-cover'){if(!ready)throw new DeskError('Formatted cover letter is not ready',409);return existing}
+  const p=profile((await this.repository.get('profile'))?.data??emptyProfile);
+  if(c.action==='get-cover-source')return await coverSource(this.repository,r,p);
+  if(c.revision!==r.revision)throw new DeskError('Cover draft changed. Refresh and retry.',409);
+  if(c.action==='request-cover-format'){
+   if(existing?.data.pending===true)return assetMetadata(existing);
+   return assetMetadata(await this.repository.save({id,kind:'profile',updatedAt:now,data:{...existing?.data,name:existing?.data.name||'Cover letter',pending:true}},existing?.revision??0))
+  }
+  if(!worker)throw new DeskError('Only the authorized worker can publish formatted cover letters',403);
+  if(ready&&!existing.data.pending)throw new DeskError('Cover letter is already formatted; request regeneration first',409);
+  const source=await coverSource(this.repository,r,p);
+  if(c.data?.draftHash!==draftHash||c.data?.sourceHash!==source.sourceHash)throw new DeskError('Cover draft or template changed. Regenerate before publishing.',409);
+  const pdf=validatePDF(decode(c.data.pdf,MAX_PACK));if(pdf.length+source.bytes.length>MAX_PACK)throw new DeskError('Formatted cover letter exceeds storage limit');
+  const saved=await this.repository.save({id,kind:'profile',updatedAt:now,data:{name:'Cover letter',templateName:source.templateName,templateHash:source.templateHash,sourceHash:source.sourceHash,draftHash,docxHash:source.sourceHash,pdfHash:await hash(pdf),size:source.bytes.length+pdf.length,docx:encode(source.bytes),pdf:c.data.pdf,pending:false}},existing?.revision??0);
+  return assetMetadata(saved)
+ }
  if(['get-template','save-template'].includes(c.action)){
   const p=profile((await this.repository.get('profile'))?.data??emptyProfile),variant=p.resumes.find(r=>r.id===c.id);
   if(!variant)throw new DeskError('CV variant not found',404);
@@ -40,7 +73,7 @@ export class CareerService{
  }
  if(c.action==='save-profile'){const before=await this.repository.get('profile'),next=profile(c.data),saved=await this.repository.save({id:'profile',kind:'profile',canonical:null,updatedAt:now,data:next},c.revision);for(const old of before?.data?.resumes||[])if(!next.resumes.some(x=>x.id===old.id)){const a=await this.repository.get(templateId(old.id));if(a)await this.repository.delete(a.id,a.revision)}return saved}
  if(c.action==='save-job'){const existing=c.id?await this.repository.get(c.id):null;if(c.id&&(!validId(c.id)||existing?.kind!=='opportunity'))throw new DeskError('Opportunity not found',404);const p=profile((await this.repository.get('profile'))?.data??emptyProfile),j=opportunity(c.data,p);return this.repository.save({id:c.id||crypto.randomUUID(),kind:'opportunity',canonical:dedupKey(j),externalKey:externalKey(j),updatedAt:now,data:j},c.revision)}
- if(c.action==='delete-job'){if(!validId(c.id))throw new DeskError('Invalid opportunity');const row=await this.repository.get(c.id);if(row?.kind!=='opportunity')throw new DeskError('Opportunity not found',404);await this.repository.delete(c.id,c.revision);const a=await this.repository.get(packId(c.id));if(a)await this.repository.delete(a.id,a.revision);return {deleted:c.id}}
+ if(c.action==='delete-job'){if(!validId(c.id))throw new DeskError('Invalid opportunity');const row=await this.repository.get(c.id);if(row?.kind!=='opportunity')throw new DeskError('Opportunity not found',404);await this.repository.delete(c.id,c.revision);const a=await this.repository.get(packId(c.id));if(a)await this.repository.delete(a.id,a.revision);const cover=await this.repository.get(coverPackId(c.id));if(cover)await this.repository.delete(cover.id,cover.revision);return {deleted:c.id}}
  if(['request-discovery','start-discovery','complete-discovery','fail-discovery'].includes(c.action)){
   const stored=await this.repository.get('profile'),p=profile(stored?.data??emptyProfile),s=await this.repository.get('discovery')??stateRecord(),old=s.data;
   if(c.revision!==s.revision)throw new DeskError('Search status changed. Refresh and retry.',409);

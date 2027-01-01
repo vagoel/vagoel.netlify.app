@@ -135,3 +135,23 @@ it protects full statements rather than accepting a number in unrelated
 context. It is not a semantic truth verifier, and any deliberate candidate
 change to a quantified claim requires direct review. Existing published
 artifacts are not rewritten by this change. No storage migration is required.
+
+### Cover letter templates and private PDF exports
+
+Profile & preferences offers the professional default and an optional
+workspace-specific editable DOCX. A downloadable starter template includes a
+standalone `{{cover_letter}}` paragraph (the complete letter, including
+greeting and sign-off) and optional `{{candidate_name}}`, `{{headline}}`,
+`{{contact}}`, `{{date}}`, `{{company}}`, `{{location}}`, and `{{role}}`
+markers in the main Word document. Static header/footer design is preserved.
+The same user can replace their custom file or switch back to the default;
+already exported cover letters remain valid until edited or regenerated.
+The optional contact line is user-provided; no login email or guessed contact
+is used. Word is available from the generated source immediately. PDF becomes
+available after the authorized cloud worker renders the matching Word source
+offline with LibreOffice, verifies every paragraph with Poppler, visually
+reviews all pages, and publishes against the exact draft hash, source SHA-256
+and opportunity revision. The application pack includes both verified files
+when ready. The native PDF preview uses authenticated same-origin HTTP ranges.
+The copy action is separate from the email draft. No extra provider, storage
+schema migration, or Mac dependency is introduced.
