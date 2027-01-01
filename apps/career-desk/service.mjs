@@ -1,5 +1,6 @@
 import {DeskError,profile,opportunity,dedupKey,externalKey,dedupKeys,emptyProfile,profileReady,hasProfileInput,emptyDiscovery,discoveryIntent,discoveryResults,discoveryAnalysis,preparedDraft} from './model.mjs';
 import {MAX_TEMPLATE,MAX_PACK,decode,validateWord,validatePDF,assertTemplatePreserved,hash,signature,templateId,packId,assetMetadata} from './resume-assets.mjs';
+import {assertQuantifiedDraftFacts,sourceParagraphs} from './resume-facts.mjs';
 const validId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
 const stateRecord=()=>({id:'discovery',kind:'profile',revision:0,data:{...emptyDiscovery}});
 const active=s=>s.state==='queued'||(s.state==='running'&&Date.now()-Date.parse(s.startedAt)<60*60*1000);
@@ -30,7 +31,9 @@ export class CareerService{
   if(!worker)throw new DeskError('Only the private worker can publish formatted files',403);
   if(c.revision!==r.revision||c.data?.draftHash!==draftHash||c.data?.templateHash!==template.data.templateHash)throw new DeskError('Draft or template changed. Regenerate before publishing.',409);
   const word=validateWord(decode(c.data.docx,MAX_TEMPLATE)),pdf=validatePDF(decode(c.data.pdf,MAX_PACK));
-  await assertTemplatePreserved(decode(template.data.docx,MAX_TEMPLATE),word);
+  const original=decode(template.data.docx,MAX_TEMPLATE);
+  await assertTemplatePreserved(original,word);
+  assertQuantifiedDraftFacts(sourceParagraphs(original),d.resume,r.data.title);
   if(word.length+pdf.length>MAX_PACK)throw new DeskError('Formatted pair exceeds 1 MB. Use a compact PDF export.');
   const saved=await this.repository.save({id,kind:'profile',updatedAt:now,data:{name:'Tailored resume',variantId:d.resumeVariantId,templateHash:template.data.templateHash,draftHash,docxHash:await hash(word),pdfHash:await hash(pdf),size:word.length+pdf.length,docx:c.data.docx,pdf:c.data.pdf}},existing?.revision??0);
   return assetMetadata(saved)
@@ -75,7 +78,10 @@ export class CareerService{
   if(old.mode==='tailor'){
    const row=await this.repository.get(old.intent.opportunityId);
    if(row?.kind!=='opportunity'||row.revision!==old.opportunityRevision||row.data.draft)throw new DeskError('Opportunity changed. Existing edits were preserved.',409);
-   const draft=preparedDraft(c.data?.draft,p,row.data),data=opportunity({...row.data,draft,status:row.data.status==='For review'||row.data.status==='Shortlisted'?'Draft ready':row.data.status},p);
+   const draft=preparedDraft(c.data?.draft,p,row.data);
+   const variant=p.resumes.find(v=>v.id===draft.resumeVariantId),template=variant?await this.repository.get(templateId(variant.id)):null;
+   if(variant)assertQuantifiedDraftFacts(template?sourceParagraphs(validateWord(decode(template.data.docx,MAX_TEMPLATE))):variant.text.split(/\r?\n/),draft.resume,row.data.title);
+   const data=opportunity({...row.data,draft,status:row.data.status==='For review'||row.data.status==='Shortlisted'?'Draft ready':row.data.status},p);
    await this.repository.save({id:row.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},row.revision);
    return this.saveState(s,{...old,state:'completed',completedAt:now,note:'Application draft ready for your review.'},now)
   }

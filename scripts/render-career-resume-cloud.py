@@ -12,6 +12,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
+import zipfile
+from xml.dom import minidom
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -35,6 +38,44 @@ def info(pdf, env):
             raise ValueError("Blank or unexpectedly empty PDF page "+str(n))
     return {"pages":pages,"size":size,"fonts":fonts,"sha256":sha(pdf)}
 
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+METRIC = re.compile(r"\d|\b(?:zero|hundred|thousand|million|billion|trillion|percent|percentage)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:years?|months?|days?|hours?|minutes?|seconds?|clients?|teams?|users?|projects?|accounts?|applications?|systems?|units?|workloads?|times?|fold|percent)\b", re.I)
+def normalize(s):
+    return " ".join(unicodedata.normalize("NFKC", s).replace("\u00ad", "").split())
+def paragraphs(docx):
+    with zipfile.ZipFile(docx) as archive:
+        dom = minidom.parseString(archive.read("word/document.xml"))
+    def own_paragraph(node):
+        p = node.parentNode
+        while p is not None and not (p.namespaceURI == W and p.localName == "p"):
+            p = p.parentNode
+        return p
+    values = []
+    for p in dom.getElementsByTagNameNS(W, "p"):
+        values.append(normalize("".join(
+            ("".join(c.data for c in n.childNodes if c.nodeType in (c.TEXT_NODE, c.CDATA_SECTION_NODE)) if n.localName == "t" else " ")
+            for n in p.getElementsByTagNameNS(W, "*")
+            if n.localName in ("t", "br", "cr", "tab") and own_paragraph(n) is p)))
+    return values
+def verify_quantified_word(source, word):
+    a, b = paragraphs(source), paragraphs(word)
+    if len(a) != len(b) or any(x != y for x, y in zip(a,b) if METRIC.search(x) or METRIC.search(y)):
+        raise ValueError("Quantified CV facts changed in Word; preserve complete original quantified paragraphs")
+    return [x for x in a if METRIC.search(x)]
+def verify_pdf_facts(claims, pdf, env):
+    # PDF reading order may differ from Word; accept a real extracted text
+    # layout only if every full source statement is present once per occurrence.
+    for mode in ([], ["-layout"], ["-raw"]):
+        remaining = normalize(run(["pdftotext", *mode, pdf, "-"], env))
+        for claim in claims:
+            i = remaining.find(claim)
+            if i < 0:
+                break
+            remaining = remaining[:i] + " " + remaining[i+len(claim):]
+        else:
+            return len(claims)
+    raise ValueError("Quantified CV facts cannot be verified in the actual PDF text; inspect and repair layout/content before publication")
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--source",required=True,type=Path)
@@ -55,6 +96,7 @@ def main():
     renderer=shutil.which("soffice")
     if not renderer:
         raise RuntimeError("Local LibreOffice renderer unavailable")
+    claims=verify_quantified_word(source,word)
     results={}
     with tempfile.TemporaryDirectory(prefix="lo-",dir=out) as tmp:
         scratch=Path(tmp)
@@ -70,6 +112,7 @@ def main():
             run(args_lo,env)
             pdf=directory/(doc.stem+".pdf")
             results[label]=info(pdf,env)
+            results[label]["quantifiedParagraphsVerified"]=verify_pdf_facts(claims,pdf,env)
             run(["pdftoppm","-r","112","-png",pdf,directory/"page"],env)
             results[label]["file"]=str(pdf)
         original,tailored=results["original"],results["tailored"]

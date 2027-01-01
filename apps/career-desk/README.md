@@ -117,3 +117,21 @@ an original-template export. Publish only the verified pair to Career Desk
 using the existing authenticated worker UI, with revision and hash checks.
 Keep all originals and outputs in the owner's private application or
 restricted temporary worker storage; no public artifacts or CV source control.
+
+### Quantitative fact retention
+
+The authorized preparation worker selects a base CV and preserves complete
+quantified statements (numbers, qualifications, dates, metrics, scope and
+qualifiers) verbatim in their original context. It can tailor unquantified
+wording and reorder intact statements in the draft. The server rejects
+worker-generated drafts and formatted exports if a quantified statement is
+missing, changed, duplicated as a new claim or invented. The downloadable Word
+file must retain all original quantified paragraphs at the same positions.
+For PDF, the private cloud renderer extracts actual text with Poppler and fails
+closed if every protected statement cannot be verified; a valid PDF header by
+itself is not evidence of text fidelity. PDFs still require page-by-page visual
+review before the authorized worker publishes them. The rule is conservative:
+it protects full statements rather than accepting a number in unrelated
+context. It is not a semantic truth verifier, and any deliberate candidate
+change to a quantified claim requires direct review. Existing published
+artifacts are not rewritten by this change. No storage migration is required.
