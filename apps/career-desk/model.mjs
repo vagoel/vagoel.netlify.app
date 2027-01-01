@@ -68,11 +68,11 @@ export const statuses=['For review','Shortlisted','Draft ready','Applied','Rejec
 export function opportunity(v={},p=emptyProfile){
  const title=str(v.title,250),company=str(v.company,200),url=safeUrl(v.url),jd=str(v.jd,25000);
  if(!title||!company||(!url&&!jd))fail('Provide a title, employer and source URL or job description');
- const requirements=arr(v.requirements,40).map(x=>({text:str(x.text,1000),kind:choice(x.kind,['required','preferred'],'required'),state:choice(x.state,['met','gap','unknown'],'unknown'),evidenceIds:strings(x.evidenceIds,15,80)}));
+ const requirements=arr(v.requirements,40).map(x=>({text:str(x.text,1000),kind:choice(x.kind,['required','preferred'],'required'),state:choice(x.state,['met','gap','unknown'],'unknown'),partialCredit:x.partialCredit==null?null:choice(x.partialCredit,[0,25,50,75],null),evidenceIds:strings(x.evidenceIds,15,80)}));
  if(requirements.some(x=>!x.text))fail('Requirements cannot be empty');
  const confirmed=new Set(p.evidence.filter(x=>x.verified).map(x=>x.id));
  // A claim cannot be represented as a confirmed match unless actual verified evidence exists.
- for(const r of requirements)if(r.state==='met'&&(!r.evidenceIds.length||r.evidenceIds.some(id=>!confirmed.has(id))))r.state='unknown';
+ for(const r of requirements){if(r.state==='met'&&(!r.evidenceIds.length||r.evidenceIds.some(id=>!confirmed.has(id)))){r.state='unknown';r.partialCredit=0}if(r.state!=='unknown')r.partialCredit=null;}
  const sourceStatus=choice(v.sourceStatus,['unverified','open','closed'],'unverified'),checkedAt=date(v.checkedAt);
  if(sourceStatus==='open'&&(!url||!checkedAt))fail('An open vacancy needs a verified source URL and checked date');
  const draft=v.draft?{resume:str(v.draft.resume,22000),cover:str(v.draft.cover,15000),email:str(v.draft.email,12000),subject:str(v.draft.subject,300).replace(/[\r\n]/g,' '),recipient:str(v.draft.recipient,254),evidenceIds:strings(v.draft.evidenceIds,100,80),resumeVariantId:str(v.draft.resumeVariantId,80)}:null;
@@ -86,26 +86,37 @@ export function fit(job,p=emptyProfile){
  const eligible=j.sourceStatus==='open'&&!stale&&!excluded&&required.length>0&&gaps===0&&unknown===0;
  return {eligible,met,unknown,gaps,required:required.length,preferredMet:preferred.filter(r=>r.state==='met').length,label:excluded?'Excluded company':j.sourceStatus!=='open'?'Source '+j.sourceStatus:stale?'Source recheck required':gaps?'Requirement gaps':unknown||!required.length?'Needs verification':'Evidence matched'};
 }
-// The visible CV match score credits only requirements explicitly met by
-// verified evidence. Associated but incomplete context is shown separately.
+// Weighted assessment is not a hiring probability or eligibility decision.
+ // Explicit partial credit needs verified evidence. Legacy linked context gets
+ // provisional half-credit unless its source proof was invalidated.
+export function requirementCredit(r,p=emptyProfile){
+ if(r.state==='met')return r.evidenceIds.length&&r.evidenceIds.every(id=>p.evidence.some(e=>e.id===id&&e.verified))?100:0;
+ if(r.state==='gap')return 0;
+ const evidence=r.evidenceIds.map(id=>p.evidence.find(e=>e.id===id)).filter(Boolean);
+ if(r.partialCredit!=null)return evidence.some(e=>e.verified)?r.partialCredit:0;
+ return evidence.some(e=>e.verified||!e.cvProof?.length)?50:0;
+}
 export function matchCoverage(job,p=emptyProfile){
- const j=opportunity(job,p),f=fit(j,p),known=new Set(p.evidence.map(e=>e.id));
- const linked=j.requirements.filter(r=>r.kind==='required'&&r.state==='unknown'&&r.evidenceIds.some(id=>known.has(id))).length;
- const covered=f.met+linked,reviewed=covered+f.gaps;
- return {...f,linked,covered,percent:f.required&&reviewed?Math.round(100*f.met/f.required):null};
+ const j=opportunity(job,p),f=fit(j,p),required=j.requirements.filter(r=>r.kind==='required');
+ const credits=required.map(r=>requirementCredit(r,p));
+ const linked=required.filter((r,i)=>r.state==='unknown'&&credits[i]>0).length;
+ const provisional=required.filter((r,i)=>r.state==='unknown'&&r.partialCredit==null&&credits[i]>0).length;
+ const covered=f.met+linked,reviewed=covered+f.gaps+required.filter(r=>r.state==='unknown'&&r.partialCredit===0).length;
+ const raw=f.required&&reviewed?credits.reduce((sum,n)=>sum+n,0)/f.required:null;
+ return {...f,linked,covered,provisional,score:raw,percent:raw===null?null:Math.round(raw)};
 }
 export function externalKey(j){return j.externalId?j.company.normalize('NFKC').toLowerCase().trim()+'|'+j.externalId.toLowerCase().trim():null}
 export function dedupKey(j){return canonicalUrl(j.url)||externalKey(j)}
 export function dedupKeys(j){return [...new Set([dedupKey(j),externalKey(j)].filter(Boolean))]}
-export function taskBundle(p,jobs=[],intent={}){return {schema:1,type:'career-desk-task',instructions:['Search current public employer listings and permitted feeds. Do not log in, scrape restricted sites, contact employers, or submit applications.','Use role tracks, location and preferences; check every stated eligibility criterion and posting recency. Verify live source URL and date, exclude closed jobs, and deduplicate by canonical URL AND employer job ID.','Separate required and preferred criteria. Treat exact claims in supplied CVs as CV-backed without candidate confirmation. Link each fully met criterion to verified evidence IDs; partial context remains unknown. Reuse existing evidence IDs or include evidence:[{id,cvProof:[{resumeId,quote}]}] with exact CV excerpts for new claims. Never fabricate skills, titles, certificates, dates or metrics; unstated eligibility remains unknown. When revisiting an existing job, retain exact requirement wording and type; only source-backed full matches may advance an unknown requirement.','Return at most 5–10 strongest verified opportunities; fewer if no good fits. Use the career-desk-results JSON format.','For selected roles only, draft CV, cover letter and email from source-supported facts. Preserve each complete quantified statement verbatim in its original context, including qualifiers and units; tailor unquantified text only. Write a distinct, concise one-page professional cover letter: role-specific opening, two or three source-backed achievements with exact figures in their original context, and a focused close. Do not invent recipients, contact details or qualifications. Keep the email draft separate and shorter. Candidate reviews before sending.'],profile:p,existing:jobs.map(({title,company,url,externalId,status})=>({title,company,url,externalId,status})),intent}}
+export function taskBundle(p,jobs=[],intent={}){return {schema:1,type:'career-desk-task',instructions:['Search current public employer listings and permitted feeds. Do not log in, scrape restricted sites, contact employers, or submit applications.','Use role tracks, location and preferences; check every stated eligibility criterion and posting recency. Verify live source URL and date, exclude closed jobs, and deduplicate by canonical URL AND employer job ID.','Separate required and preferred criteria. Treat exact claims in supplied CVs as CV-backed without candidate confirmation. Link each fully met criterion to verified evidence IDs. For partly supported criteria keep state unknown and set partialCredit to 25, 50 or 75 according to the proportion explicitly supported by CV evidence; 0 if no relevant support (including unproven work authorization). Do not award credit for merely related words. Full matches receive 100; gaps and unknown without support receive 0. Maintain missing mandatory qualifications as unknown or gap. Scores use required criteria only. Reuse existing evidence IDs or include evidence:[{id,cvProof:[{resumeId,quote}]}] with exact CV excerpts for new claims. Never fabricate skills, titles, certificates, dates or metrics; unstated eligibility remains unknown. When revisiting an existing job, retain exact requirement wording and type; only source-backed full matches may advance an unknown requirement.','Return at most 5–10 strongest verified opportunities; fewer if no good fits. Use the career-desk-results JSON format.','For selected roles only, draft CV, cover letter and email from source-supported facts. Preserve each complete quantified statement verbatim in its original context, including qualifiers and units; tailor unquantified text only. Write a distinct, concise one-page professional cover letter: role-specific opening, two or three source-backed achievements with exact figures in their original context, and a focused close. Do not invent recipients, contact details or qualifications. Keep the email draft separate and shorter. Candidate reviews before sending.'],profile:p,existing:jobs.map(({title,company,url,externalId,status})=>({title,company,url,externalId,status})),intent}}
 export function mailto(d){return 'mailto:'+encodeURIComponent(d.recipient||'').replace(/%40/g,'@')+'?subject='+encodeURIComponent(String(d.subject||'').replace(/[\r\n]/g,' '))+'&body='+encodeURIComponent(String(d.email||'').replace(/\r?\n/g,'\r\n'))}
 
 // Active means still in consideration; source verification remains a separate signal.
 export function isActiveOpportunity(job,p=emptyProfile){return !['Archived','Rejected','Applied'].includes(job.status)&&job.sourceStatus!=='closed'&&!p.excludedCompanies.some(c=>c.toLowerCase()===job.company.toLowerCase())}
 export function discoveryRank(job,p){
- const f=fit(job,p),j=opportunity(job,p);
+ const f=matchCoverage(job,p),j=opportunity(job,p);
  const active=j.sourceStatus==='open'&&j.checkedAt&&Date.now()-Date.parse(j.checkedAt)<=7*86400000&&!p.excludedCompanies.some(c=>c.toLowerCase()===j.company.toLowerCase());
- return {active:!!active,confirmed:f.eligible,priority:active?({promising:3,possible:2,stretch:1,unrated:0}[j.researchPriority]??0):-1,label:f.eligible?'Evidence matched':!active?f.label:({promising:'Promising · review',possible:'Possible match',stretch:'Stretch · review',unrated:'Review required'}[j.researchPriority])};
+ return {active:!!active,confirmed:f.eligible,score:f.score,priority:active?({promising:3,possible:2,stretch:1,unrated:0}[j.researchPriority]??0):-1,label:f.eligible?'Evidence matched':!active?f.label:({promising:'Promising · review',possible:'Possible match',stretch:'Stretch · review',unrated:'Review required'}[j.researchPriority])};
 }
 export function suggestRoleTracks(p){
  const text=[p.headline,p.summary,...(p.resumes||[]).map(r=>r.name+' '+r.text.slice(0,10000))].join(' ').toLowerCase();
