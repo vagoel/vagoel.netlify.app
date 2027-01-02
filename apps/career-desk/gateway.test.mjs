@@ -319,8 +319,10 @@ test('explicit owner-operated worker selects only authorized task and cannot edi
   assert.equal((await get('/api'+scope+'&worker=identity:identity-beta',o)).status,404);
   assert.match(await(await get(scope,o)).text(),/data-worker-target="true"/);
   const newId={...a,identityUser:{...a.identityUser,id:'replacement-subject'}};
-  assert.equal((await(await get('/api',newId)).json()).profile.revision,0);
-  assert.equal((await get('/api'+scope,o)).status,404,'prior account cannot be selected for worker after email re-enrollment');
+  assert.equal((await get('/api',newId)).status,409,'new subject cannot replace an existing email binding');
+  assert.equal((await(await get('/api',a)).json()).profile.data.name,'Alpha');
+  assert.ok((await repository.accounts()).some(x=>x.workspace==='identity:identity-candidate'&&x.email==='candidate@example.test'));
+  assert.ok(!(await repository.accounts()).some(x=>x.workspace==='identity:replacement-subject'));
  }
  db.close()
 });

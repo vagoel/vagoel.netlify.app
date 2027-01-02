@@ -1,16 +1,24 @@
-import {getUser,login,logout,handleAuthCallback,acceptInvite,requestPasswordRecovery,updateUser} from '@netlify/identity';
-const $=id=>document.getElementById(id),base='/tools/career-desk',form=$('auth-form'),session=$('session-panel'),email=$('auth-email'),password=$('auth-password'),status=$('auth-status');let mode='login',inviteToken=null,busy=false;
+import {getUser,logout,handleAuthCallback} from '@netlify/identity';
+const $=id=>document.getElementById(id),base='/tools/career-desk',google=$('google-login'),session=$('session-panel'),open=$('open-workspace'),status=$('auth-status');
 function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
-function change(next){
- mode=next;form.hidden=false;session.hidden=true;email.required=next==='login'||next==='forgot';$('email-label').hidden=!email.required;password.required=next!=='forgot';$('password-label').hidden=!password.required;password.autocomplete=next==='login'?'current-password':'new-password';password.value='';$('forgot').hidden=next!=='login';$('back-login').hidden=next==='login';$('auth-submit').textContent=({login:'Sign in',forgot:'Send recovery link',invite:'Accept invitation',recovery:'Set new password'})[next];
- $('auth-instruction').textContent=({login:'Sign in with your invited application account.',forgot:'Enter the email used for your invitation.',invite:'Choose a password for your invited account.',recovery:'Choose a new password for your account.'})[next];
+function clearHash(){history.replaceState(null,'',location.pathname)}
+function ready(value='',error=false){google.hidden=false;session.hidden=true;open.hidden=true;message(value,error)}
+async function verify(redirect=false){
+ const res=await fetch(base,{method:'HEAD',cache:'no-store',credentials:'same-origin',redirect:'error'});
+ if(res.ok){if(redirect){location.replace(base);return}google.hidden=true;session.hidden=false;open.hidden=false;message('You are signed in.')}
+ else{ready(res.status===403?'This Google account is not invited. Choose the email address used for your invitation.':'Unable to verify your workspace. Please try again.',true);session.hidden=false;}
 }
-function active(){form.hidden=true;session.hidden=false;message('Open Career Desk to verify your access.')}
-$('forgot').onclick=()=>{change('forgot');message('')};$('back-login').onclick=()=>{inviteToken=null;change('login');message('')};
-$('sign-out').onclick=async()=>{try{await logout();inviteToken=null;change('login');message('Signed out.')}catch{message('Sign-out could not be completed. Please retry.',true)}};
-form.onsubmit=async e=>{
- e.preventDefault();if(busy)return;busy=true;$('auth-submit').disabled=true;message('Please wait…');
- try{if(mode==='invite'){if(!inviteToken)throw Error('Missing invitation');const invited=await acceptInvite(inviteToken,password.value);inviteToken=null;if(!invited?.email)throw Error('Invitation account missing email');await login(invited.email,password.value);location.replace(base)}else if(mode==='recovery'){await updateUser({password:password.value});location.replace(base)}else if(mode==='forgot'){await requestPasswordRecovery(email.value.trim());change('login');message('If your account exists, a recovery email has been sent.')}else{await login(email.value.trim(),password.value);location.replace(base)}}catch{message(mode==='login'?'Unable to sign in. Check your invited email and password.':'Unable to complete this request. The invitation or recovery link may have expired.',true)}finally{password.value='';busy=false;$('auth-submit').disabled=false}
-};
-async function initialize(){try{const result=await handleAuthCallback();if(result?.type==='invite'&&result.token){inviteToken=result.token;change('invite');message('Invitation received.')}else if(result?.type==='recovery'){change('recovery');message('Recovery link verified.')}else if(result?.user){location.replace(base)}else if(await getUser()){active()}else{change('login');message('')}}catch{change('login');message('Unable to complete authentication. Sign in or request a fresh invitation.',true)}}
-window.addEventListener('hashchange',()=>{if(/^#(?:confirmation_token|recovery_token|invite_token|email_change_token|access_token)=/.test(location.hash))void initialize()});void initialize();
+$('sign-out').onclick=async()=>{try{await logout();ready('Signed out.')}catch{message('Sign-out could not be completed. Please retry.',true)}};
+let initializing=false;
+async function initialize(){
+ if(initializing)return;initializing=true;
+ try{
+  const p=new URLSearchParams(location.hash.slice(1));
+  if(p.has('error')){clearHash();ready(p.get('error')==='access_denied'?'Google sign-in was cancelled or denied. Use your invited email and try again.':'Google sign-in could not be completed. Please try again.',true);return}
+  if(p.has('recovery_token')||p.has('confirmation_token')||p.has('email_change_token')){clearHash();ready('Use Google sign-in with your invited email. No application password is needed.');return}
+  if(p.has('invite_token')&&!p.has('access_token')){clearHash();ready('Invitation received. Continue with the Google account matching your invitation.');return}
+  if(p.has('access_token')){const result=await handleAuthCallback();if(result?.type!=='oauth'||!result.user)throw Error('Invalid callback');await verify(true);return}
+  if(await getUser())await verify();else ready();
+ }catch{clearHash();ready('Unable to complete sign-in. Please retry with your invited Google account.',true)}finally{initializing=false}
+}
+window.addEventListener('hashchange',()=>{void initialize()});void initialize();
