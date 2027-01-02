@@ -2,6 +2,7 @@ import {DeskError} from './model.mjs';
 import {assetMetadata} from './resume-assets.mjs';
 import {OWNER_WORKSPACE,validCareerWorkspace} from './access.mjs';
 const conflict=()=>new DeskError('Record already exists or changed elsewhere. Reload and try again.',409);
+const identityConflict=()=>new DeskError('This email is already bound to a different workspace. Contact the owner before proceeding.',409);
 const unpack=r=>r?{id:r.id,kind:r.kind,revision:r.revision,updatedAt:r.updated_at,data:JSON.parse(r.data)}:null;
 export class MemoryCareerRepository{
  constructor(workspace=OWNER_WORKSPACE,store={rows:new Map(),accounts:new Map()}){
@@ -11,7 +12,7 @@ export class MemoryCareerRepository{
   this.rows=store.rows.get(workspace)
  }
  scope(workspace){return new MemoryCareerRepository(workspace,this.store)}
- async register(email){if(this.workspace!==OWNER_WORKSPACE){for(const [workspace,current] of this.store.accounts)if(current===email&&workspace!==this.workspace)this.store.accounts.set(workspace,'');this.store.accounts.set(this.workspace,email)}}
+ async register(email){if(this.workspace!==OWNER_WORKSPACE){for(const [workspace,current] of this.store.accounts)if(current===email&&workspace!==this.workspace)throw identityConflict();this.store.accounts.set(this.workspace,email)}}
  async accounts(){return [...this.store.accounts].map(([workspace,email])=>({workspace,email}))}
 
  async get(id){return structuredClone(this.rows.get(id)??null)}
@@ -34,7 +35,7 @@ export class SqlCareerRepository{
  async register(email){
   if(this.owner)return;
   const old=(await this.query('SELECT email FROM career_workspace_accounts WHERE workspace_id=?',[this.workspace]))[0];
-  if(old?.email!==email){await this.query("UPDATE career_workspace_accounts SET email='' WHERE email=? AND workspace_id<>?",[email,this.workspace]);await this.query('INSERT INTO career_workspace_accounts(workspace_id,email) VALUES(?,?) ON CONFLICT(workspace_id) DO UPDATE SET email=excluded.email',[this.workspace,email])}
+  if(old?.email!==email){const rows=await this.query('INSERT INTO career_workspace_accounts(workspace_id,email) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM career_workspace_accounts WHERE email=? AND workspace_id<>?) ON CONFLICT(workspace_id) DO UPDATE SET email=excluded.email RETURNING workspace_id',[this.workspace,email,email,this.workspace]);if(!rows.length)throw identityConflict()}
  }
  async accounts(){return await this.query('SELECT workspace_id AS workspace,email FROM career_workspace_accounts ORDER BY workspace_id',[])}
  async get(id){return unpack((await this.query('SELECT id,kind,revision,updated_at,data FROM '+this.table+' WHERE '+this.filter+'id=?',[...this.scopeParams,id]))[0])}

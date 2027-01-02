@@ -3,7 +3,8 @@ import './style.css';
 import { detectCapabilities } from './utils/device';
 import { installPublicAnalytics } from './portfolio-analytics';
 
-const identityCallback = /^#(?:confirmation_token|recovery_token|invite_token|email_change_token|access_token)=/.test(location.hash);
+const identityParams = new URLSearchParams(location.hash.slice(1));
+const identityCallback = ['confirmation_token','recovery_token','invite_token','email_change_token','access_token'].some(key => identityParams.has(key)) || (identityParams.has('error') && identityParams.has('error_description'));
 if (identityCallback) location.replace('/tools/career-desk/sign-in' + location.hash);
 else installPublicAnalytics();
 
