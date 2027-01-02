@@ -119,7 +119,9 @@ export class CareerService{
    await this.repository.save({id:row.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},row.revision);
    return this.saveState(s,{...old,state:'completed',completedAt:now,note:'Application draft ready for your review.'},now)
   }
-  const backed=mergeCvEvidence(p,c.data?.evidence),{jobs,sourceCount,note}=discoveryResults(c.data,backed,old.mode),records=await this.all(),keys=new Map();for(const r of records)for(const k of dedupKeys(r.data))keys.set(k,r);
+  const backed=mergeCvEvidence(p,c.data?.evidence),{jobs,sourceCount,note,report}=discoveryResults(c.data,backed,old.mode);
+  if(sourceCount===0&&report?.sourceCoverage.length)return this.saveState(s,{...old,state:'failed',completedAt:now,note:note||'All saved sources were blocked. No vacancies checked.',lastScan:{...report,completedAt:now,mode:old.mode,sourceCount:0,newCount:0,duplicateCount:0,state:'failed'}},now);
+  const records=await this.all(),keys=new Map();for(const r of records)for(const k of dedupKeys(r.data))keys.set(k,r);
   let newCount=0,duplicateCount=0,profileRevision=stored?.revision??0;
   // Additive, exact source-backed evidence only; no profile facts, CV text, or
   // existing evidence are overwritten by the discovery worker.
@@ -129,7 +131,7 @@ export class CareerService{
    const k=dedupKeys(j),matches=[...new Set(k.map(x=>keys.get(x)).filter(Boolean))];if(matches.length){duplicateCount++;if(matches.length===1){const r=matches[0];if(j.checkedAt>=r.data.checkedAt&&j.sourceStatus==='open'){const requirements=r.data.requirements.map(q=>{if(q.state!=='unknown')return q;const match=j.requirements.find(next=>next.text===q.text&&next.kind===q.kind&&next.state==='met');return match??q});const data={...r.data,requirements,checkedAt:j.checkedAt,sourceStatus:'open',researchPriority:j.researchPriority==='unrated'?r.data.researchPriority:j.researchPriority,rationale:r.data.rationale||j.rationale};const saved=await this.repository.save({id:r.id,kind:'opportunity',canonical:dedupKey(data),externalKey:externalKey(data),updatedAt:now,data},r.revision);for(const key of dedupKeys(saved.data))keys.set(key,saved)}}continue}
    const r=await this.repository.save({id:crypto.randomUUID(),kind:'opportunity',canonical:dedupKey(j),externalKey:externalKey(j),updatedAt:now,data:j},0);for(const key of k)keys.set(key,r);newCount++;
   }
-  return this.saveState(s,{...old,state:'completed',completedAt:now,lastDailyAt:old.mode==='daily'?now:old.lastDailyAt,profileRevision,newCount,duplicateCount,sourceCount,note},now)
+  return this.saveState(s,{...old,state:'completed',completedAt:now,lastDailyAt:old.mode==='daily'?now:old.lastDailyAt,profileRevision,newCount,duplicateCount,sourceCount,note,...(report?{lastScan:{...report,completedAt:now,mode:old.mode,sourceCount,newCount,duplicateCount,state:report.sourceCoverage.some(e=>e.status==='blocked')?'partial':'completed'}}:{})},now)
  }
  throw new DeskError('Unknown action');
  }
