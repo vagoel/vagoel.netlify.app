@@ -22,6 +22,21 @@ export function careerAllowed(teamUser,ownerEmail,collaboratorEmail,identityUser
  return careerWorkspace(teamUser,ownerEmail,collaboratorEmail,identityUser)!==null;
 }
 export function validCareerWorkspace(value){return value===OWNER_WORKSPACE||typeof value==='string'&&/^identity:[a-zA-Z0-9_-]{1,128}$/.test(value)}
+// Netlify Identity 2.0.1 server getUser() can send the operator token to
+// /user and return incomplete claims (netlify/primitives#814). Ask this site's
+// Identity service to verify the actual user's session instead. The cookie is
+// an opaque credential, never decoded or trusted as an identity.
+const IDENTITY_USER_URL='https://www.vagoel.com/.netlify/identity/user';
+export async function verifiedCareerIdentity(sessionToken,fetchUser=fetch){
+ if(typeof sessionToken!=='string'||sessionToken.length>8192||!/^[-_a-zA-Z0-9]+\.[-_a-zA-Z0-9]+\.[-_a-zA-Z0-9]+$/.test(sessionToken))return null;
+ try{
+  const res=await fetchUser(IDENTITY_USER_URL,{method:'GET',headers:{Authorization:'Bearer '+sessionToken,Accept:'application/json'},redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(5000)});
+  if(res.status!==200||res.redirected)return null;
+  const raw=await res.json();
+  if(typeof raw?.id!=='string'||!raw.id||typeof raw.email!=='string'||!raw.email)return null;
+  return {id:raw.id,email:raw.email,confirmedAt:typeof raw.confirmed_at==='string'?raw.confirmed_at:undefined};
+ }catch{return null}
+}
 // Obtain application identity from server-side provider verification only. Never
 // interpret raw cookies, headers or browser-provided user JSON as an identity.
 export async function resolveCareerIdentity(teamUser,ownerEmail,getIdentity){
