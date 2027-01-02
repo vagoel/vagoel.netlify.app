@@ -7,13 +7,13 @@ const tokenFor=email=>{const enc=x=>Buffer.from(JSON.stringify(x)).toString('bas
 const users=[collaboratorEmail,'stranger@example.test'],tokens=new Map(users.map(email=>[tokenFor(email),fixtureUser(email)]));
 const issued=email=>({access_token:tokenFor(email),refresh_token:'fixture-refresh',expires_in:3600,token_type:'bearer'});
 (async()=>{
- const {gateway}=await import('../apps/career-desk/gateway.mjs'),{gateway:catalog}=await import('../apps/tools/gateway.mjs'),{MemoryCareerRepository}=await import('../apps/career-desk/repository.mjs');
+ const {gateway}=await import('../apps/career-desk/gateway.mjs'),{verifiedCareerIdentity}=await import('../apps/career-desk/access.mjs'),{gateway:catalog}=await import('../apps/tools/gateway.mjs'),{MemoryCareerRepository}=await import('../apps/career-desk/repository.mjs');
  const browser=await playwright[engine].launch({headless:true,downloadsPath:path.resolve('.scratch','career-downloads')}),page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'}),repo=new MemoryCareerRepository(),errors=[],external=[],calls=[];
  page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.violations=[];document.addEventListener('securitypolicyviolation',e=>window.violations.push(e.violatedDirective+' '+e.blockedURI))});
  page.setDefaultTimeout(8000);await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url()),h=await req.allHeaders();if(u.origin!==origin){external.push(u.href);return route.abort()}
   // WebKit may omit Cookie headers on fulfilled test navigation; use the isolated test context's cookie jar as fallback.
-  const token=(h.cookie??'').match(/(?:^|;\s*)nf_jwt=([^;]+)/)?.[1]??(await page.context().cookies(origin)).find(c=>c.name==='nf_jwt')?.value,raw=tokens.get(decodeURIComponent(token??''));
+  const token=(h.cookie??'').match(/(?:^|;\s*)nf_jwt=([^;]+)/)?.[1]??(await page.context().cookies(origin)).find(c=>c.name==='nf_jwt')?.value;
   if(u.pathname.startsWith(provider)){
    const suffix=u.pathname.slice(provider.length);calls.push(suffix);
    if(suffix==='/token'&&req.method()==='POST'){const b=new URLSearchParams(req.postData());if(b.get('password')!==password||!users.includes(b.get('username')))return route.fulfill({status:401,json:{msg:'Unauthorized'}});return route.fulfill({json:issued(b.get('username'))})}
@@ -22,7 +22,12 @@ const issued=email=>({access_token:tokenFor(email),refresh_token:'fixture-refres
    if(suffix==='/logout'||suffix==='/recover')return route.fulfill({status:200,json:{}});
    return route.fulfill({status:404,json:{msg:'Unsupported mock endpoint'}});
   }
-  const identityUser=raw?{id:raw.id,email:raw.email,confirmedAt:raw.confirmed_at}:null;
+  // Exercise the same production verifier; the provider below is fully synthetic.
+  const identityUser=await verifiedCareerIdentity(decodeURIComponent(token??''),async(url,options)=>{
+   assert.equal(url,origin+provider+'/user');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
+   const data=tokens.get(options.headers.Authorization.replace(/^Bearer /,''));
+   return data?Response.json(data):new Response('',{status:401});
+  });
   const ctx={user:null,identityUser,ownerEmail,collaboratorEmail,repository:repo,signIn:()=>new Response('Team login',{status:401})};
   if(u.pathname.startsWith(base)||u.pathname==='/tools'){
    const resp=await (u.pathname==='/tools'?catalog:gateway)(new Request(u.href,{method:req.method(),headers:h,body:req.postData()||undefined}),ctx);
